@@ -1,0 +1,36 @@
+# Day31: implement authentication filter and role checks after the route exercise.
+spring:
+  data:
+    redis:
+      host: "${REDIS_HOST:127.0.0.1}"
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      connect-timeout: 2s
+      timeout: 2s
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: 3000
+        response-timeout: 5s
+      routes:
+        - id: ticketing-user
+          uri: lb://ticketing-user
+          predicates:
+            - Path=/api/user/**
+        - id: ticketing-ticket
+          uri: lb://ticketing-ticket
+          predicates:
+            - Path=/api/events,/api/events/**,/api/orders,/api/orders/**,/api/tickets/**,/api/checkin,/api/checkin/**,/api/refund-requests,/api/refund-requests/**
+        - id: ticketing-payment
+          uri: lb://ticketing-payment
+          predicates:
+            - Path=/api/payment/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

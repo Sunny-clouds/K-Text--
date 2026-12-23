@@ -1,0 +1,23 @@
+server:
+  port: ${GATEWAY_SERVICE_PORT:18100}
+
+spring:
+  application:
+    name: ticketing-gateway
+  config:
+    import:
+      - "nacos:${spring.application.name}.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
+  cloud:
+    nacos:
+      config:
+        server-addr: "${NACOS_SERVER_ADDR:127.0.0.1:8848}"
+        namespace: "${NACOS_NAMESPACE:e60ebc59-e838-426f-915e-bfbc7ff173d0}"
+        username: "${NACOS_USERNAME:nacos}"
+        password: "${NACOS_PASSWORD:nacos}"
+      discovery:
+        server-addr: "${NACOS_SERVER_ADDR:127.0.0.1:8848}"
+        namespace: "${NACOS_NAMESPACE:e60ebc59-e838-426f-915e-bfbc7ff173d0}"
+        group: "${NACOS_GROUP:TICKETING_DEV}"
+        username: "${NACOS_USERNAME:nacos}"
+        password: "${NACOS_PASSWORD:nacos}"
+        register-enabled: true

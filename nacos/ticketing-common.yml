@@ -1,0 +1,42 @@
+spring:
+  datasource:
+    username: "${MYSQL_USER:root}"
+    password: "${MYSQL_PASSWORD:123456}"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 3000
+  data:
+    redis:
+      host: "${REDIS_HOST:127.0.0.1}"
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      connect-timeout: 2s
+      timeout: 2s
+  cache:
+    type: redis
+    redis:
+      time-to-live: 10m
+      cache-null-values: false
+      use-key-prefix: true
+      key-prefix: "${spring.application.name}::"
+
+mybatis:
+  mapper-locations: "classpath*:/mappers/**/*.xml"
+  configuration:
+    map-underscore-to-camel-case: true
+
+# The Day31/32 internal API must reject requests if this token is absent.
+ticketing:
+  internal-token: "${TICKETING_INTERNAL_TOKEN:}"
+  order-timeout-minutes: ${TICKETING_ORDER_TIMEOUT_MINUTES:5}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
