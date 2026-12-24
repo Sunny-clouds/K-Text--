@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.training.ticketing.auth.mapper.AuthUserMapper">
+
+    <!-- 把 users 表的列映射到公共实体 Users 的驼峰属性 -->
+    <resultMap type="cn.training.ticketing.common.entity.Users" id="AuthUsersMap">
+        <result property="id" column="id" jdbcType="VARCHAR"/>
+        <result property="username" column="username" jdbcType="VARCHAR"/>
+        <result property="passwordHash" column="password_hash" jdbcType="VARCHAR"/>
+        <result property="roleCode" column="role_code" jdbcType="VARCHAR"/>
+        <result property="enabled" column="enabled" jdbcType="INTEGER"/>
+        <result property="createdAt" column="created_at" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <!-- 注册时用于用户名查重，登录时用于取出密码哈希和账号状态 -->
+    <select id="queryByUsername" resultMap="AuthUsersMap">
+        SELECT id, username, password_hash, role_code, enabled, created_at
+        FROM users
+        WHERE username = #{username}
+    </select>
+
+    <!-- 新增用户：密码字段保存的是业务层加密后的 BCrypt 哈希，而非明文 -->
+    <insert id="insert">
+        INSERT INTO users (id, username, password_hash, role_code, enabled, created_at)
+        VALUES (#{id}, #{username}, #{passwordHash}, #{roleCode}, #{enabled}, #{createdAt})
+    </insert>
+
+</mapper>

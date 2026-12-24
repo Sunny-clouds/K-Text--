@@ -1,0 +1,11 @@
+# Auth 和 Gateway 共享 Redis 登录状态，使用相同的令牌名称。
+sa-token:
+  token-name: satoken
+  # 初始有效期和续期目标均为两小时，单位为秒。
+  timeout: 7200
+  token-style: uuid
+  is-concurrent: true
+  is-share: true
+  is-read-header: true
+  is-read-body: false
+  is-read-cookie: false
