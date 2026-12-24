@@ -1,9 +1,13 @@
 package cn.training.ticketing.ticket.service.impl;
 
+import cn.training.ticketing.common.dto.EventsDto;
+import cn.training.ticketing.common.vo.PublishedEventVO;
+import java.util.List;
 import cn.training.ticketing.common.entity.Events;
 import cn.training.ticketing.ticket.mapper.EventsMapper;
 import cn.training.ticketing.ticket.service.EventsService;
 import jakarta.annotation.Resource;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 
 /**
@@ -16,6 +20,12 @@ import org.springframework.stereotype.Service;
 public class EventsServiceImpl implements EventsService {
     @Resource
     private EventsMapper eventsMapper;
+
+    /** 先直接查询 MySQL，方便观察每次请求执行的 SQL。 */
+    @Override
+    public List<PublishedEventVO> listPublished() {
+        return eventsMapper.listPublished();
+    }
 
     /**
      * 通过ID查询单条数据
@@ -31,25 +41,27 @@ public class EventsServiceImpl implements EventsService {
     /**
      * 新增数据
      *
-     * @param events 实例对象
+     * @param eventsDto 实例对象
      * @return 实例对象
      */
     @Override
-    public Events insert(Events events) {
-        this.eventsMapper.insert(events);
-        return events;
+    public int insert(EventsDto eventsDto) {
+        Events events = new Events();
+        BeanUtils.copyProperties(eventsDto, events);
+        return eventsMapper.insert(events);
     }
 
     /**
      * 修改数据
      *
-     * @param events 实例对象
+     * @param eventsDto 实例对象
      * @return 实例对象
      */
     @Override
-    public Events update(Events events) {
-        this.eventsMapper.update(events);
-        return this.queryById(events.getId());
+    public int update(EventsDto eventsDto) {
+        Events events = new Events();
+        BeanUtils.copyProperties(eventsDto, events);
+        return eventsMapper.update(events);
     }
 
     /**
@@ -59,7 +71,7 @@ public class EventsServiceImpl implements EventsService {
      * @return 是否成功
      */
     @Override
-    public boolean deleteById(String id) {
-        return this.eventsMapper.deleteById(id) > 0;
+    public int deleteById(String id) {
+        return eventsMapper.deleteById(id);
     }
 }

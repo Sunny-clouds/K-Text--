@@ -1,6 +1,7 @@
 package cn.training.ticketing.ticket.controller;
 
 import cn.training.ticketing.common.Result.Result;
+import cn.training.ticketing.common.dto.EventsDto;
 import cn.training.ticketing.common.entity.Events;
 import cn.training.ticketing.ticket.service.EventsService;
 import jakarta.annotation.Resource;
@@ -35,23 +36,31 @@ public class EventsController {
     /**
      * 新增数据
      *
-     * @param events 实体
+     * @param eventsDto 实体
      * @return 新增结果
      */
     @PostMapping
-    public Result<Events> add(Events events) {
-        return Result.success(this.eventsService.insert(events));
+    public Result<Events> add(@RequestBody EventsDto eventsDto) {
+        if (eventsService.insert(eventsDto) > 0) {
+            return Result.success();
+        } else {
+            return Result.error("添加失败");
+        }
     }
 
     /**
      * 编辑数据
      *
-     * @param events 实体
+     * @param eventsDto 实体
      * @return 编辑结果
      */
     @PutMapping
-    public Result<Events> edit(Events events) {
-        return Result.success(this.eventsService.update(events));
+    public Result<Events> edit(EventsDto eventsDto) {
+        if (eventsService.update(eventsDto) > 0) {
+            return Result.success();
+        } else {
+            return Result.error("修改失败");
+        }
     }
 
     /**
@@ -62,7 +71,11 @@ public class EventsController {
      */
     @DeleteMapping
     public Result deleteById(String id) {
-        return Result.success(this.eventsService.deleteById(id));
+        if (eventsService.deleteById(id) > 0) {
+            return Result.success();
+        } else {
+            return Result.error("删除失败");
+        }
     }
 
 }

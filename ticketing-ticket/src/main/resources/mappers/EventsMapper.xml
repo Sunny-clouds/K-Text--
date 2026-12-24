@@ -17,6 +17,17 @@
         <result property="updatedAt" column="updated_at" jdbcType="TIMESTAMP"/>
     </resultMap>
 
+    <!-- 按活动聚合票档，避免一场活动显示多次。没有票档时仍保留已发布活动。 -->
+    <select id="listPublished" resultType="cn.training.ticketing.common.vo.PublishedEventVO">
+        SELECT e.id, e.name, e.sale_start AS saleStart,
+               MIN(t.unit_price_cents) AS minPriceCents
+        FROM events e
+        LEFT JOIN tiers t ON t.event_id = e.id
+        WHERE e.status = 'PUBLISHED'
+        GROUP BY e.id, e.name, e.sale_start
+        ORDER BY e.sale_start, e.id
+    </select>
+
     <!--查询单个-->
     <select id="queryById" resultMap="EventsMap">
         SELECT id, organizer_id, reviewer_id, name, status, sale_start, sale_end, checkin_start,

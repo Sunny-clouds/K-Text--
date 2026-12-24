@@ -19,6 +19,7 @@
     <modules>
         <module>ticketing-common</module>
         <module>ticketing-gateway</module>
+        <module>ticketing-auth</module>
         <module>ticketing-user</module>
         <module>ticketing-ticket</module>
         <module>ticketing-payment</module>
@@ -30,6 +31,7 @@
         <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
         <nacos-client.version>3.1.0</nacos-client.version>
         <mybatis-spring-boot.version>3.0.3</mybatis-spring-boot.version>
+        <sa-token.version>1.46.0</sa-token.version>
         <!-- Day32: add these managed dependencies to the business service as needed. -->
         <redisson.version>3.27.2</redisson.version>
         <alipay-sdk.version>4.34.0.ALL</alipay-sdk.version>
@@ -54,6 +56,13 @@
                 <groupId>com.alibaba.cloud</groupId>
                 <artifactId>spring-cloud-alibaba-dependencies</artifactId>
                 <version>${spring-cloud-alibaba.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>cn.dev33</groupId>
+                <artifactId>sa-token-bom</artifactId>
+                <version>${sa-token.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

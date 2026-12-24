@@ -5,15 +5,21 @@ spring:
   application:
     name: ticketing-gateway
   config:
+    # 根据服务名加载 ticketing-gateway.yml。当前关闭自动刷新，发布变更后重启网关。
     import:
+      # Sa-Token 公共配置
+      - "nacos:ticketing-sa-token.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
+      # 网关专属配置
       - "nacos:${spring.application.name}.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
   cloud:
     nacos:
+      # 配置中心负责读取远程 YAML，启动前需要知道 Nacos 地址和命名空间。
       config:
         server-addr: "${NACOS_SERVER_ADDR:127.0.0.1:8848}"
         namespace: "${NACOS_NAMESPACE:e60ebc59-e838-426f-915e-bfbc7ff173d0}"
         username: "${NACOS_USERNAME:nacos}"
         password: "${NACOS_PASSWORD:nacos}"
+      # 服务发现负责注册网关并查找下游实例，需与业务服务使用相同的命名空间和服务组。
       discovery:
         server-addr: "${NACOS_SERVER_ADDR:127.0.0.1:8848}"
         namespace: "${NACOS_NAMESPACE:e60ebc59-e838-426f-915e-bfbc7ff173d0}"

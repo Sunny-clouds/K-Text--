@@ -1,5 +1,6 @@
 package cn.training.ticketing.ticket.mapper;
 
+import cn.training.ticketing.common.vo.PublishedEventVO;
 import cn.training.ticketing.common.entity.Events;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -14,6 +15,9 @@ import java.util.List;
  */
 @Mapper
 public interface EventsMapper {
+
+    /** 查询买家可见的已发布活动及最低票价。 */
+    List<PublishedEventVO> listPublished();
 
     /**
      * 通过ID查询单条数据

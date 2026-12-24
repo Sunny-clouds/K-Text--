@@ -1,6 +1,9 @@
 package cn.training.ticketing.ticket.service;
 
 
+import cn.training.ticketing.common.dto.EventsDto;
+import cn.training.ticketing.common.vo.PublishedEventVO;
+import java.util.List;
 import cn.training.ticketing.common.entity.Events;
 
 /**
@@ -10,6 +13,9 @@ import cn.training.ticketing.common.entity.Events;
  * @since 2026-12-23 16:04:00
  */
 public interface EventsService {
+
+    /** 查询买家可见的已发布活动及最低票价。 */
+    List<PublishedEventVO> listPublished();
 
     /**
      * 通过ID查询单条数据
@@ -22,18 +28,18 @@ public interface EventsService {
     /**
      * 新增数据
      *
-     * @param events 实例对象
+     * @param eventsDto 实例对象
      * @return 实例对象
      */
-    Events insert(Events events);
+    int insert(EventsDto eventsDto);
 
     /**
      * 修改数据
      *
-     * @param events 实例对象
+     * @param eventsDto 实例对象
      * @return 实例对象
      */
-    Events update(Events events);
+    int update(EventsDto eventsDto);
 
     /**
      * 通过主键删除数据
@@ -41,6 +47,6 @@ public interface EventsService {
      * @param id 主键
      * @return 是否成功
      */
-    boolean deleteById(String id);
+    int deleteById(String id);
 
 }

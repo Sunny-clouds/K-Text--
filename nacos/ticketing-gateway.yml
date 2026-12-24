@@ -1,6 +1,6 @@
-# Day31: implement authentication filter and role checks after the route exercise.
 spring:
   data:
+    # 网关与认证服务必须连接同一 Redis 逻辑库，共享登录会话。
     redis:
       host: "${REDIS_HOST:127.0.0.1}"
       port: ${REDIS_PORT:6379}
@@ -9,10 +9,17 @@ spring:
       timeout: 2s
   cloud:
     gateway:
+      # 网关访问下游时，连接超时按毫秒配置，响应超时使用带单位的时长。
       httpclient:
         connect-timeout: 3000
         response-timeout: 5s
+      # Path 匹配请求路径，lb:// 后面是 Nacos 中的服务名。当前路由没有改写路径。
+      # 例如 POST /api/auth/login 转发后，认证服务收到的仍是 POST /api/auth/login。
       routes:
+        - id: ticketing-auth
+          uri: lb://ticketing-auth
+          predicates:
+            - Path=/api/auth/**
         - id: ticketing-user
           uri: lb://ticketing-user
           predicates:
@@ -26,6 +33,7 @@ spring:
           predicates:
             - Path=/api/payment/**
 
+# 仅暴露健康检查端点，GET /actuator/health 在网关过滤器中允许匿名访问。
 management:
   endpoints:
     web:
