@@ -46,6 +46,10 @@ class SaTokenGatewayConfigTest {
     @CsvSource({
             "BUYER,POST,/api/payment/pay,200",
             "BUYER,POST,/api/events,403",
+            "REVIEWER,POST,/api/events/reviews/E1/approve,200",
+            "ORGANIZER,POST,/api/events/reviews/E1/reject,403",
+            "BUYER,GET,/api/events/reviews,403",
+            "REVIEWER,POST,/api/events/E1/publish,403",
             "BUYER,DELETE,/api/tiers,403",
             "REVIEWER,GET,/api/orders,403",
             "GATE,POST,/api/refund-requests,403",
@@ -93,6 +97,8 @@ class SaTokenGatewayConfigTest {
         // 白名单必须同时匹配路径和方法，预检请求可匿名通过。
         // 匿名用户只能读取公开列表，不能写入或访问原始详情。
         check("GET", "/api/events/published", "token", "", 200, null);
+        check("GET", "/api/events/published/E01", "token", "", 200, null);
+        check("GET", "/api/events/published/E01/tiers", "token", "", 200, null);
         check("POST", "/api/events/published", "token", "", 401, null);
         check("GET", "/api/events/E03", "token", "", 401, null);
         check("OPTIONS", "/api/events", "token", "", 200, null);

@@ -46,8 +46,8 @@ public class SaTokenGatewayConfig {
                     SaRouter.match(OPTIONS).stop();
                     SaRouter.match(POST).match("/api/auth/login", "/api/auth/register").stop();
                     SaRouter.match(GET).match("/actuator/health").stop();
-                    // 仅公开活动列表，其他活动请求继续鉴权。
-                    SaRouter.match(GET).match("/api/events/published").stop();
+                    // 公开列表、已发布详情和票档。
+                    SaRouter.match(GET).match("/api/events/published", "/api/events/published/*", "/api/events/published/*/tiers").stop();
 
                     // 2. 将前端的 Bearer 或兼容请求头交给 Sa-Token 查询 Redis 登录状态。
                     var exchange = SaReactorSyncHolder.getExchange();
@@ -66,10 +66,14 @@ public class SaTokenGatewayConfig {
                         throw new IllegalArgumentException("登录身份无效");
                     }
 
-                    // 4. 按业务路径校验角色。活动和票档的查询允许所有登录用户访问。
+                    // 4. 审核路径嵌套在活动路径下，必须排除主办方写权限规则，避免同时要求两种角色。
                     SaRouter.match("/api/checkin/**")
                             .check(r -> StpUtil.checkRole(GATE.name()));
-                    SaRouter.match("/api/events/**", "/api/tiers/**").match(POST, PUT, PATCH, DELETE)
+                    SaRouter.match("/api/events/reviews", "/api/events/reviews/**")
+                            .check(r -> StpUtil.checkRole(REVIEWER.name()));
+                    SaRouter.match("/api/events/**", "/api/tiers/**")
+                            .notMatch("/api/events/reviews", "/api/events/reviews/**")
+                            .match(POST, PUT, PATCH, DELETE)
                             .check(r -> StpUtil.checkRole(ORGANIZER.name()));
                     SaRouter.match("/api/orders/**", "/api/refund-requests/**")
                             .check(r -> StpUtil.checkRoleOr(BUYER.name(), ORGANIZER.name()));
@@ -92,6 +96,7 @@ public class SaTokenGatewayConfig {
                         StpUtil.renewTimeout(timeout);
                     }
                     exchange.getAttributes().put(UserIdFilter.USER_ID_ATTRIBUTE, userId);
+                    exchange.getAttributes().put(AuthConstants.USER_ROLE_HEADER, StpUtil.getRoleList().getFirst());
                 })
                 .setError(this::authError);
     }

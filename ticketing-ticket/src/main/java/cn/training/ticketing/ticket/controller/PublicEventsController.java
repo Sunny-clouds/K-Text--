@@ -1,23 +1,35 @@
 package cn.training.ticketing.ticket.controller;
 
 import cn.training.ticketing.common.Result.Result;
+import cn.training.ticketing.common.vo.PublishedEventDetailVO;
 import cn.training.ticketing.common.vo.PublishedEventVO;
-import cn.training.ticketing.ticket.service.EventsService;
-import jakarta.annotation.Resource;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
+import cn.training.ticketing.common.vo.PublishedTierVO;
+import cn.training.ticketing.ticket.service.PublicEventsService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-/** 买家公开查询与原有管理接口分开，避免同时暴露增删改操作。 */
+/** 匿名可访问，详情和票档共享已发布状态校验。 */
 @RestController
+@RequestMapping("/api/events/published")
+@RequiredArgsConstructor
 public class PublicEventsController {
-    @Resource
-    private EventsService eventsService;
+    private final PublicEventsService catalog;
 
-    /** 访客无需登录，不能通过传入状态参数查询草稿。 */
-    @GetMapping("/api/events/published")
-    public Result<List<PublishedEventVO>> listPublished() {
-        return Result.success(eventsService.listPublished());
+    @GetMapping
+    public Result<List<PublishedEventVO>> list() {
+        return Result.success(catalog.list());
+    }
+
+    @GetMapping("/{id}")
+    public Result<PublishedEventDetailVO> detail(@PathVariable String id) {
+        return Result.success(catalog.detail(id));
+    }
+
+    /** 从公开详情中取票档，复用可见性检查和目录缓存。 */
+    @GetMapping("/{id}/tiers")
+    public Result<List<PublishedTierVO>> tiers(@PathVariable String id) {
+        return Result.success(catalog.detail(id).tiers());
     }
 }

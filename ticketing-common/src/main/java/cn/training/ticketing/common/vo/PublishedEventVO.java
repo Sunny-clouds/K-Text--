@@ -8,6 +8,8 @@ import java.time.LocalDateTime;
 public class PublishedEventVO {
     private String id;
     private String name;
+    private String status;
+    private LocalDateTime endedAt;
     /** 开售时间，不代表活动开始时间。 */
     private LocalDateTime saleStart;
     /** 最低票档价格，单位为分。没有票档时为空。 */

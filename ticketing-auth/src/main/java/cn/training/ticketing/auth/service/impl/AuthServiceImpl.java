@@ -1,6 +1,6 @@
 package cn.training.ticketing.auth.service.impl;
 
-import cn.training.ticketing.auth.exception.BusinessException;
+import cn.training.ticketing.common.exception.BusinessException;
 import cn.training.ticketing.auth.mapper.AuthUserMapper;
 import cn.training.ticketing.auth.service.AuthService;
 import cn.training.ticketing.common.constant.AuthConstants;
@@ -14,8 +14,9 @@ import cn.dev33.satoken.stp.StpUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
+import cn.training.ticketing.common.exception.BusinessException.Kind;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -48,19 +49,19 @@ public class AuthServiceImpl implements AuthService {
      */
     @Override
     public RegisterVO register(RegisterDTO dto) {
-        // 注册、登录都以去除首尾空格后的用户名作为查询和保存依据。
+        // 用户名用于查重，明文密码只交给密码编码器。
         String username = dto.getUsername();
         String password = dto.getPassword();
         // 先查询一次用于返回明确的“用户名已存在”提示。
         if (authUserMapper.queryByUsername(username) != null) {
             log.error("用户名已存在");
-            throw new BusinessException(HttpStatus.CONFLICT, "用户名已存在");
+            throw new BusinessException(Kind.CONFLICT, "用户名已存在");
         }
 
         Users user = new Users();
         // 用户 ID 由服务端生成，避免客户端伪造或枚举。
         user.setId(UUID.randomUUID().toString());
-        user.setUsername(username);
+        BeanUtils.copyProperties(dto, user, "password");
         // 只保存不可逆的 BCrypt 哈希，数据库和响应中都不会出现明文密码。
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setRoleCode(UserRole.BUYER.name());
@@ -71,7 +72,7 @@ public class AuthServiceImpl implements AuthService {
             authUserMapper.insert(user);
         } catch (DuplicateKeyException ex) {
             // 并发注册同一用户名时，先查后插仍可能撞上唯一索引，这里转换成同样的业务错误。
-            throw new BusinessException(HttpStatus.CONFLICT, "用户名已存在");
+            throw new BusinessException(Kind.CONFLICT, "用户名已存在");
         }
         // 只返回 id、username、roleCode，明确排除 passwordHash。
         return new RegisterVO(user.getId(), user.getUsername(), user.getRoleCode());
@@ -88,21 +89,21 @@ public class AuthServiceImpl implements AuthService {
         String username = dto.getUsername();
         String password = dto.getPassword();
         Users user = authUserMapper.queryByUsername(username);
-        log.info(passwordEncoder.encode(password));
+
         // 用户不存在、密码超过 BCrypt 上限或密码不匹配，都返回相同的提示，不暴露具体失败原因。
         if (user == null || !passwordEncoder.matches(password, user.getPasswordHash())) {
             log.error("用户名或密码错误");
-            throw new BusinessException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
+            throw new BusinessException(Kind.UNAUTHORIZED, "用户名或密码错误");
         }
         if (!Integer.valueOf(1).equals(user.getEnabled())) {
             log.error("账号已禁用");
-            throw new BusinessException(HttpStatus.UNAUTHORIZED, "账号已禁用");
+            throw new BusinessException(Kind.UNAUTHORIZED, "账号已禁用");
         }
 
         UserRole role = UserRole.fromCode(user.getRoleCode());
         if (role == null) {
             log.error("账号角色无效");
-            throw new BusinessException(HttpStatus.UNAUTHORIZED, "账号角色无效");
+            throw new BusinessException(Kind.UNAUTHORIZED, "账号角色无效");
         }
 
         // 使用 Sa-Token 默认登录逻辑。随机令牌和账号会话由 Redis 插件维护。
@@ -111,7 +112,7 @@ public class AuthServiceImpl implements AuthService {
         String token = StpUtil.getTokenValue();
         // 返回首次到期时间供旧客户端参考，续期后的有效性由服务器判断。
         long expiresAt = System.currentTimeMillis() + StpUtil.getTokenTimeout() * 1000L;
-        log.info("用户 {} 登录成功，令牌 {}，过期时间 {}", username, token, expiresAt);
+        log.info("用户 {} 登录成功", user.getId());
         return new LoginVO(token, user.getUsername(), role.name(), expiresAt);
     }
 }

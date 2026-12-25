@@ -1,134 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.training.ticketing.ticket.mapper.EventsMapper">
-
-    <resultMap type="cn.training.ticketing.common.entity.Events" id="EventsMap">
-        <result property="id" column="id" jdbcType="VARCHAR"/>
-        <result property="organizerId" column="organizer_id" jdbcType="VARCHAR"/>
-        <result property="reviewerId" column="reviewer_id" jdbcType="VARCHAR"/>
-        <result property="name" column="name" jdbcType="VARCHAR"/>
-        <result property="status" column="status" jdbcType="VARCHAR"/>
-        <result property="saleStart" column="sale_start" jdbcType="TIMESTAMP"/>
-        <result property="saleEnd" column="sale_end" jdbcType="TIMESTAMP"/>
-        <result property="checkinStart" column="checkin_start" jdbcType="TIMESTAMP"/>
-        <result property="checkinEnd" column="checkin_end" jdbcType="TIMESTAMP"/>
-        <result property="gateOpen" column="gate_open" jdbcType="INTEGER"/>
-        <result property="createdAt" column="created_at" jdbcType="TIMESTAMP"/>
-        <result property="updatedAt" column="updated_at" jdbcType="TIMESTAMP"/>
-    </resultMap>
-
-    <!-- 按活动聚合票档，避免一场活动显示多次。没有票档时仍保留已发布活动。 -->
+    <!-- 左连接保留没有票档的已发布活动，每场只返回最低票价。 -->
     <select id="listPublished" resultType="cn.training.ticketing.common.vo.PublishedEventVO">
-        SELECT e.id, e.name, e.sale_start AS saleStart,
-               MIN(t.unit_price_cents) AS minPriceCents
-        FROM events e
-        LEFT JOIN tiers t ON t.event_id = e.id
-        WHERE e.status = 'PUBLISHED'
-        GROUP BY e.id, e.name, e.sale_start
-        ORDER BY e.sale_start, e.id
+        SELECT e.id, e.name, e.status, e.ended_at AS endedAt, e.sale_start AS saleStart, MIN(t.unit_price_cents) AS minPriceCents
+        FROM events e LEFT JOIN tiers t ON t.event_id = e.id
+        WHERE e.status IN ('PUBLISHED', 'ENDED')
+        GROUP BY e.id, e.name, e.status, e.ended_at, e.sale_start
+        ORDER BY (e.status = 'ENDED'), e.sale_start, e.id
     </select>
-
-    <!--查询单个-->
-    <select id="queryById" resultMap="EventsMap">
-        SELECT id, organizer_id, reviewer_id, name, status, sale_start, sale_end, checkin_start,
-            checkin_end, gate_open, created_at, updated_at
-        FROM events
-        WHERE id = #{id}
+    <!-- 主办方按归属查询，审核员只看未作出审核决定的活动。 -->
+    <select id="page" resultType="cn.training.ticketing.common.entity.Events">
+        SELECT * FROM events
+        <choose>
+            <when test="owner != null">WHERE organizer_id = #{owner}</when>
+            <otherwise>WHERE status = 'REVIEW' AND reviewer_id IS NULL</otherwise>
+        </choose>
+        ORDER BY updated_at DESC, id LIMIT #{size} OFFSET #{offset}
     </select>
-
-    <!--新增所有列-->
-    <insert id="insert" keyProperty="id" useGeneratedKeys="true">
-        INSERT INTO events (
-            organizer_id, reviewer_id, name, status, sale_start, sale_end, checkin_start,
-            checkin_end, gate_open, created_at, updated_at
-        )
-        VALUES (
-            #{organizerId}, #{reviewerId}, #{name}, #{status}, #{saleStart}, #{saleEnd},
-            #{checkinStart}, #{checkinEnd}, #{gateOpen}, #{createdAt}, #{updatedAt}
-        )
+    <select id="queryById" resultType="cn.training.ticketing.common.entity.Events">
+        SELECT * FROM events WHERE id = #{id}
+    </select>
+    <!-- 活动及其票档的所有写操作均先锁定同一活动行。 -->
+    <select id="lock" resultType="cn.training.ticketing.common.entity.Events">
+        SELECT * FROM events WHERE id = #{id} FOR UPDATE
+    </select>
+    <insert id="insert">
+        INSERT INTO events (id, organizer_id, name, status, sale_start, sale_end, checkin_start, checkin_end)
+        VALUES (#{id}, #{organizerId}, #{name}, 'DRAFT', #{saleStart}, #{saleEnd}, #{checkinStart}, #{checkinEnd})
     </insert>
-
-    <insert id="insertBatch" keyProperty="id" useGeneratedKeys="true">
-        INSERT INTO events (
-            organizer_id, reviewer_id, name, status, sale_start, sale_end, checkin_start,
-            checkin_end, gate_open, created_at, updated_at
-        )
-        VALUES
-        <foreach collection="entities" item="entity" separator=",">
-            (
-                #{entity.organizerId}, #{entity.reviewerId}, #{entity.name}, #{entity.status},
-                #{entity.saleStart}, #{entity.saleEnd}, #{entity.checkinStart},
-                #{entity.checkinEnd}, #{entity.gateOpen}, #{entity.createdAt}, #{entity.updatedAt}
-            )
-        </foreach>
-    </insert>
-
-    <insert id="insertOrUpdateBatch" keyProperty="id" useGeneratedKeys="true">
-        INSERT INTO events (
-            organizer_id, reviewer_id, name, status, sale_start, sale_end, checkin_start,
-            checkin_end, gate_open, created_at, updated_at
-        )
-        VALUES
-        <foreach collection="entities" item="entity" separator=",">
-            (
-                #{entity.organizerId}, #{entity.reviewerId}, #{entity.name}, #{entity.status},
-                #{entity.saleStart}, #{entity.saleEnd}, #{entity.checkinStart},
-                #{entity.checkinEnd}, #{entity.gateOpen}, #{entity.createdAt}, #{entity.updatedAt}
-            )
-        </foreach>
-            ON duplicate KEY
-        UPDATE organizer_id = VALUES(organizer_id), reviewer_id = VALUES(reviewer_id),
-            name = VALUES(name), status = VALUES(status), sale_start = VALUES(sale_start),
-            sale_end = VALUES(sale_end), checkin_start = VALUES(checkin_start),
-            checkin_end = VALUES(checkin_end), gate_open = VALUES(gate_open),
-            created_at = VALUES(created_at), updated_at = VALUES(updated_at)
-    </insert>
-
-    <!--通过主键修改数据-->
     <update id="update">
-        UPDATE events
-        <set>
-            <if test="organizerId != null and organizerId != ''">
-                organizer_id = #{organizerId},
-            </if>
-            <if test="reviewerId != null and reviewerId != ''">
-                reviewer_id = #{reviewerId},
-            </if>
-            <if test="name != null and name != ''">
-                name = #{name},
-            </if>
-            <if test="status != null and status != ''">
-                status = #{status},
-            </if>
-            <if test="saleStart != null">
-                sale_start = #{saleStart},
-            </if>
-            <if test="saleEnd != null">
-                sale_end = #{saleEnd},
-            </if>
-            <if test="checkinStart != null">
-                checkin_start = #{checkinStart},
-            </if>
-            <if test="checkinEnd != null">
-                checkin_end = #{checkinEnd},
-            </if>
-            <if test="gateOpen != null">
-                gate_open = #{gateOpen},
-            </if>
-            <if test="createdAt != null">
-                created_at = #{createdAt},
-            </if>
-            <if test="updatedAt != null">
-                updated_at = #{updatedAt},
-            </if>
-        </set>
-        WHERE id = #{id}
+        UPDATE events SET name=#{name}, status=#{status}, reviewer_id=#{reviewerId},
+          sale_start=#{saleStart}, sale_end=#{saleEnd}, checkin_start=#{checkinStart},
+          checkin_end=#{checkinEnd}, gate_open=#{gateOpen}, ended_at=#{endedAt}
+        WHERE id=#{id}
     </update>
-
-    <!--通过主键删除-->
-    <delete id="deleteById">
-        DELETE FROM events
-        WHERE id = #{id}
-    </delete>
-
+    <delete id="deleteById">DELETE FROM events WHERE id=#{id}</delete>
 </mapper>

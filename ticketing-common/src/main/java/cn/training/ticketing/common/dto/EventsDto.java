@@ -1,61 +1,23 @@
 package cn.training.ticketing.common.dto;
 
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
-
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 
-@Data
-@AllArgsConstructor
-@NoArgsConstructor
-public class EventsDto {
+/** 创建时 tiers 至少一档，更新活动信息时省略 tiers。身份、状态和主键由服务端维护。 */
+public record EventsDto(String name, LocalDateTime saleStart, LocalDateTime saleEnd,
+                        LocalDateTime checkinStart, LocalDateTime checkinEnd,
+                        List<TiersDto> tiers) {
+    // 拷贝前统一名称和数据库 DATETIME(3) 的精度，缺失值交由业务校验处理。
+    public EventsDto {
+        name = name == null ? null : name.strip();
+        saleStart = millis(saleStart);
+        saleEnd = millis(saleEnd);
+        checkinStart = millis(checkinStart);
+        checkinEnd = millis(checkinEnd);
+    }
 
-
-    /**
-     * 所属主办方用户ID，关联用户库users.id
-     */
-    private String organizerId;
-    /**
-     * 审核员用户ID，关联用户库users.id，未审核时为空
-     */
-    private String reviewerId;
-    /**
-     * 活动名称，例如春日游园
-     */
-    private String name;
-    /**
-     * 活动状态：DRAFT草稿、REVIEW待审核、PUBLISHED已发布
-     */
-    private String status;
-    /**
-     * 开始售票时间，达到该时间才可购票
-     */
-    private LocalDateTime saleStart;
-    /**
-     * 结束售票时间，达到该时间停止新购票
-     */
-    private LocalDateTime saleEnd;
-    /**
-     * 开始检票时间
-     */
-    private LocalDateTime checkinStart;
-    /**
-     * 结束检票时间，达到该时间不再入场
-     */
-    private LocalDateTime checkinEnd;
-    /**
-     * 检票开关：1已开放检票，0关闭检票
-     */
-    private Integer gateOpen;
-    /**
-     * 活动记录创建时间
-     */
-    private LocalDateTime createdAt;
-    /**
-     * 活动记录最近更新时间，修改时自动更新
-     */
-    private LocalDateTime updatedAt;
-
-
+    private static LocalDateTime millis(LocalDateTime value) {
+        return value == null ? null : value.truncatedTo(ChronoUnit.MILLIS);
+    }
 }

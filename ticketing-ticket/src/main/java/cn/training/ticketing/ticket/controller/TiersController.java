@@ -1,68 +1,46 @@
 package cn.training.ticketing.ticket.controller;
 
 import cn.training.ticketing.common.Result.Result;
+import cn.training.ticketing.common.dto.TiersDto;
 import cn.training.ticketing.common.entity.Tiers;
 import cn.training.ticketing.ticket.service.TiersService;
-import jakarta.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-/**
- * 票种与库存表：一场活动可有多个票种，各自维护价格与库存(Tiers)表控制层
- *
- * @author makejava
- * @since 2026-12-23 16:03:59
- */
+import java.util.List;
+
+/** 票档始终挂在活动下，路径中的 eventId 用于校验归属。 */
 @RestController
-@RequestMapping("tiers")
+@RequestMapping("/api/events/{eventId}/tiers")
+@RequiredArgsConstructor
 public class TiersController {
-    /**
-     * 服务对象
-     */
-    @Resource
-    private TiersService tiersService;
+    private final TiersService service;
 
-    /**
-     * 通过主键查询单条数据
-     *
-     * @param id 主键
-     * @return 单条数据
-     */
-    @GetMapping("{id}")
-    public Result<Tiers> queryById(@PathVariable("id") String id) {
-        return Result.success(this.tiersService.queryById(id));
+    @GetMapping
+    public Result<List<Tiers>> list(@PathVariable String eventId) {
+        return Result.success(service.list(eventId));
     }
 
-    /**
-     * 新增数据
-     *
-     * @param tiers 实体
-     * @return 新增结果
-     */
+    @GetMapping("/{id}")
+    public Result<Tiers> get(@PathVariable String eventId, @PathVariable String id) {
+        return Result.success(service.get(eventId, id));
+    }
+
+    /** 初始可售库存由总量推导。 */
     @PostMapping
-    public Result<Tiers> add(Tiers tiers) {
-        return Result.success(this.tiersService.insert(tiers));
+    public Result<Tiers> create(@PathVariable String eventId, @RequestBody TiersDto dto) {
+        return Result.success(service.create(eventId, dto));
     }
 
-    /**
-     * 编辑数据
-     *
-     * @param tiers 实体
-     * @return 编辑结果
-     */
-    @PutMapping
-    public Result<Tiers> edit(Tiers tiers) {
-        return Result.success(this.tiersService.update(tiers));
+    /** 只允许修改本活动下尚未使用的票档。 */
+    @PutMapping("/{id}")
+    public Result<Tiers> update(@PathVariable String eventId, @PathVariable String id, @RequestBody TiersDto dto) {
+        return Result.success(service.update(eventId, id, dto));
     }
 
-    /**
-     * 删除数据
-     *
-     * @param id 主键
-     * @return 删除是否成功
-     */
-    @DeleteMapping
-    public Result deleteById(String id) {
-        return Result.success(this.tiersService.deleteById(id));
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable String eventId, @PathVariable String id) {
+        service.delete(eventId, id);
+        return Result.success();
     }
-
 }

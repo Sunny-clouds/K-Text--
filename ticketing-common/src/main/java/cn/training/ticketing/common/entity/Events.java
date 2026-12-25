@@ -35,7 +35,7 @@ public class Events implements Serializable {
      */
     private String name;
     /**
-     * 活动状态：DRAFT草稿、REVIEW待审核、PUBLISHED已发布
+     * 活动状态：DRAFT草稿、REVIEW待审核、PUBLISHED已发布、ENDED已结束
      */
     private String status;
     /**
@@ -58,6 +58,8 @@ public class Events implements Serializable {
      * 检票开关：1已开放检票，0关闭检票
      */
     private Integer gateOpen;
+    /** 主办方手动结束的实际时间，保留原定时间用于历史查询。 */
+    private LocalDateTime endedAt;
     /**
      * 活动记录创建时间
      */
@@ -68,4 +70,3 @@ public class Events implements Serializable {
     private LocalDateTime updatedAt;
 
 }
-

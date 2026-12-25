@@ -2,6 +2,9 @@ server:
   port: ${TICKET_SERVICE_PORT:18102}
 
 spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   application:
     name: ticketing-ticket
   config:

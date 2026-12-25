@@ -3,79 +3,76 @@ package cn.training.ticketing.ticket.controller;
 import cn.training.ticketing.common.Result.Result;
 import cn.training.ticketing.common.dto.EventsDto;
 import cn.training.ticketing.common.entity.Events;
+import cn.training.ticketing.common.vo.EventDetailVO;
 import cn.training.ticketing.ticket.service.EventsService;
-import jakarta.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-/**
- * 活动表：保存游乐场活动、售检票时间、审核发布和检票开关(Events)表控制层
- *
- * @author makejava
- * @since 2026-12-23 16:04:00
- */
+import java.util.List;
+
+import static cn.training.ticketing.common.enums.EventAction.*;
+
+/** 主办方活动管理。主键取自路径，主办方身份取自当前请求。 */
 @RestController
-@RequestMapping("events")
+@RequestMapping("/api/events")
+@RequiredArgsConstructor
 public class EventsController {
-    /**
-     * 服务对象
-     */
-    @Resource
-    private EventsService eventsService;
+    private final EventsService service;
 
-    /**
-     * 通过主键查询单条数据
-     *
-     * @param id 主键
-     * @return 单条数据
-     */
-    @GetMapping("{id}")
-    public Result<Events> queryById(@PathVariable("id") String id) {
-        return Result.success(this.eventsService.queryById(id));
+    /** 活动列表只返回当前主办方的数据，页码从 1 开始。 */
+    @GetMapping
+    public Result<List<Events>> mine(@RequestParam(defaultValue="1") int page,
+                                     @RequestParam(defaultValue="20") int size) {
+        return Result.success(service.mine(page, size));
     }
 
-    /**
-     * 新增数据
-     *
-     * @param eventsDto 实体
-     * @return 新增结果
-     */
+    @GetMapping("/{id}")
+    public Result<EventDetailVO> get(@PathVariable String id) {
+        return Result.success(service.detail(id));
+    }
+
+    /** 活动草稿与全部票档一起提交，客户端不能指定审核结果。 */
     @PostMapping
-    public Result<Events> add(@RequestBody EventsDto eventsDto) {
-        if (eventsService.insert(eventsDto) > 0) {
-            return Result.success();
-        } else {
-            return Result.error("添加失败");
-        }
+    public Result<Events> create(@RequestBody EventsDto dto) {
+        return Result.success(service.create(dto));
     }
 
-    /**
-     * 编辑数据
-     *
-     * @param eventsDto 实体
-     * @return 编辑结果
-     */
-    @PutMapping
-    public Result<Events> edit(EventsDto eventsDto) {
-        if (eventsService.update(eventsDto) > 0) {
-            return Result.success();
-        } else {
-            return Result.error("修改失败");
-        }
+    @PutMapping("/{id}")
+    public Result<Events> update(@PathVariable String id, @RequestBody EventsDto dto) {
+        return Result.success(service.update(id, dto));
     }
 
-    /**
-     * 删除数据
-     *
-     * @param id 主键
-     * @return 删除是否成功
-     */
-    @DeleteMapping
-    public Result deleteById(String id) {
-        if (eventsService.deleteById(id) > 0) {
-            return Result.success();
-        } else {
-            return Result.error("删除失败");
-        }
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable String id) {
+        service.delete(id);
+        return Result.success();
     }
 
+    @PostMapping("/{id}/submit")
+    public Result<Events> submit(@PathVariable String id) {
+        return Result.success(service.transition(id, SUBMIT));
+    }
+
+    /** 撤回后需要重新提交审核，之前的审核结果随之清除。 */
+    @PostMapping("/{id}/withdraw")
+    public Result<Events> withdraw(@PathVariable String id) {
+        return Result.success(service.transition(id, WITHDRAW));
+    }
+
+    @PostMapping("/{id}/publish")
+    public Result<Events> publish(@PathVariable String id) {
+        return Result.success(service.transition(id, PUBLISH));
+    }
+
+    /** 下架时同步关闭检票并恢复草稿。 */
+    @PostMapping("/{id}/unpublish")
+    public Result<Events> unpublish(@PathVariable String id) {
+        return Result.success(service.transition(id, UNPUBLISH));
+    }
+
+    /** 主办方结束已发布的活动。历史记录保留且不可恢复为草稿。 */
+    @PostMapping("/{id}/end")
+    public Result<Events> end(@PathVariable String id) {
+        return Result.success(service.transition(id, END));
+    }
 }

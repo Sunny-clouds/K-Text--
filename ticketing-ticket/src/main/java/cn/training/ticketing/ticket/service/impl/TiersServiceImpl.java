@@ -1,65 +1,73 @@
 package cn.training.ticketing.ticket.service.impl;
 
+import cn.training.ticketing.common.utils.TierConverter;
+import cn.training.ticketing.common.dto.TiersDto;
 import cn.training.ticketing.common.entity.Tiers;
+import cn.training.ticketing.common.exception.BusinessException;
 import cn.training.ticketing.ticket.mapper.TiersMapper;
+import cn.training.ticketing.ticket.service.EventsService;
 import cn.training.ticketing.ticket.service.TiersService;
-import jakarta.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-/**
- * 票种与库存表：一场活动可有多个票种，各自维护价格与库存(Tiers)表服务实现类
- *
- * @author makejava
- * @since 2026-12-23 16:04:00
- */
-@Service("tiersService")
+import java.util.List;
+
+import static cn.training.ticketing.common.exception.BusinessException.Kind.NOT_FOUND;
+import static cn.training.ticketing.common.utils.EventRules.*;
+
+/** 票档写入先锁所属活动，防止提交审核与编辑票档并发执行。 */
+@Service
+@RequiredArgsConstructor
 public class TiersServiceImpl implements TiersService {
-    @Resource
-    private TiersMapper tiersMapper;
+    private final EventsService events;
+    private final TiersMapper tiers;
 
-    /**
-     * 通过ID查询单条数据
-     *
-     * @param id 主键
-     * @return 实例对象
-     */
     @Override
-    public Tiers queryById(String id) {
-        return this.tiersMapper.queryById(id);
+    public List<Tiers> list(String eventId) {
+        events.owned(eventId, false);
+        return tiers.list(eventId);
     }
 
-    /**
-     * 新增数据
-     *
-     * @param tiers 实例对象
-     * @return 实例对象
-     */
-    @Override
-    public Tiers insert(Tiers tiers) {
-        this.tiersMapper.insert(tiers);
-        return tiers;
+    /** 同时限定活动 ID 和票档 ID，防止跨活动访问。 */
+    private Tiers find(String eventId, String id) {
+        Tiers tier = tiers.queryById(eventId, id);
+        if (tier == null) throw new BusinessException(NOT_FOUND, "活动下无此票档");
+        return tier;
     }
 
-    /**
-     * 修改数据
-     *
-     * @param tiers 实例对象
-     * @return 实例对象
-     */
     @Override
-    public Tiers update(Tiers tiers) {
-        this.tiersMapper.update(tiers);
-        return this.queryById(tiers.getId());
+    public Tiers get(String eventId, String id) {
+        events.owned(eventId, false);
+        return find(eventId, id);
     }
 
-    /**
-     * 通过主键删除数据
-     *
-     * @param id 主键
-     * @return 是否成功
-     */
     @Override
-    public boolean deleteById(String id) {
-        return this.tiersMapper.deleteById(id) > 0;
+    @Transactional(rollbackFor = Exception.class)
+    public Tiers create(String eventId, TiersDto dto) {
+        draft(events.owned(eventId, true));
+        Tiers tier = TierConverter.create(eventId, dto);
+        allowed(tiers.insert(tier) == 1, "票档保存失败");
+        return find(eventId, tier.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Tiers update(String eventId, String id, TiersDto dto) {
+        draft(events.owned(eventId, true));
+        Tiers tier = find(eventId, id);
+        // 修改总量会同步重置可售量，已有锁定或售出票数时禁止修改。
+        unused(tier);
+        TierConverter.copy(dto, tier);
+        tiers.update(tier);
+        return find(eventId, id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(String eventId, String id) {
+        draft(events.owned(eventId, true));
+        unused(find(eventId, id));
+        allowed(tiers.deleteById(eventId, id) == 1, "库存状态已变化");
     }
 }

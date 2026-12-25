@@ -1,12 +1,11 @@
 package cn.training.ticketing.auth.exception;
 
+import cn.training.ticketing.common.exception.BusinessExceptionHandler;
 import cn.training.ticketing.common.Result.Result;
-import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -18,31 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  * </p>
  */
 @RestControllerAdvice
-public class GlobalExceptionHandler {
-
-
-    /**
-     * 业务层主动抛出异常时，使用异常携带的状态码和消息返回。
-     */
-    @ExceptionHandler(BusinessException.class)
-    public ResponseEntity<Result<Void>> handleBusinessException(BusinessException ex) {
-        return ResponseEntity.status(ex.getStatus()).body(Result.error(ex.getMessage()));
-    }
-
-    /**
-     * 处理 {@code @Valid} 触发的 DTO 校验失败。
-     * 这里取第一条字段错误的消息，以 400 返回。
-     */
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Result<Void>> handleValidationException(MethodArgumentNotValidException ex) {
-        String message = ex.getBindingResult().getFieldErrors().stream()
-                // 一个请求可能同时违反多条约束，这里只返回第一条便于前端直接展示。
-                .findFirst()
-                .map(DefaultMessageSourceResolvable::getDefaultMessage)
-                .orElse("请求参数不合法");
-        return ResponseEntity.badRequest().body(Result.error(message));
-    }
-
+public class GlobalExceptionHandler extends BusinessExceptionHandler {
     /**
      * 请求体为空、JSON 格式错误或类型无法转换时，统一返回 400。
      */

@@ -21,13 +21,15 @@ public class UserIdFilter implements WebFilter {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String userId = exchange.getAttribute(USER_ID_ATTRIBUTE);
         var request = exchange.getRequest().mutate().headers(headers -> {
-            // 包括公开接口在内，所有请求都先清除客户端传入的身份和令牌。
+            // 所有请求先清除客户端传入的身份、角色和令牌，仅转发网关验证过的身份。
             headers.remove(AuthConstants.USER_ID_HEADER);
+            headers.remove(AuthConstants.USER_ROLE_HEADER);
             headers.remove(AuthConstants.AUTHORIZATION_HEADER);
             headers.remove(AuthConstants.TOKEN_HEADER);
             headers.remove(SaManager.getConfig().getTokenName());
             if (userId != null) {
                 headers.set(AuthConstants.USER_ID_HEADER, userId);
+                headers.set(AuthConstants.USER_ROLE_HEADER, exchange.getRequiredAttribute(AuthConstants.USER_ROLE_HEADER));
             }
         }).build();
         return chain.filter(exchange.mutate().request(request).build());

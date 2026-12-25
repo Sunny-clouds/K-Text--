@@ -1,46 +1,15 @@
 package cn.training.ticketing.ticket.service;
 
-
+import cn.training.ticketing.common.dto.TiersDto;
 import cn.training.ticketing.common.entity.Tiers;
 
-/**
- * 票种与库存表：一场活动可有多个票种，各自维护价格与库存(Tiers)表服务接口
- *
- * @author makejava
- * @since 2026-12-23 16:04:00
- */
+import java.util.List;
+
+/** 主办方票档管理，库存变化由服务端根据总量计算。 */
 public interface TiersService {
-
-    /**
-     * 通过ID查询单条数据
-     *
-     * @param id 主键
-     * @return 实例对象
-     */
-    Tiers queryById(String id);
-
-    /**
-     * 新增数据
-     *
-     * @param tiers 实例对象
-     * @return 实例对象
-     */
-    Tiers insert(Tiers tiers);
-
-    /**
-     * 修改数据
-     *
-     * @param tiers 实例对象
-     * @return 实例对象
-     */
-    Tiers update(Tiers tiers);
-
-    /**
-     * 通过主键删除数据
-     *
-     * @param id 主键
-     * @return 是否成功
-     */
-    boolean deleteById(String id);
-
+    List<Tiers> list(String eventId);
+    Tiers get(String eventId, String id);
+    Tiers create(String eventId, TiersDto dto);
+    Tiers update(String eventId, String id, TiersDto dto);
+    void delete(String eventId, String id);
 }
