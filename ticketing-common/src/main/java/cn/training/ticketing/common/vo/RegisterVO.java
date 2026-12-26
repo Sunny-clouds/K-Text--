@@ -18,5 +18,5 @@ public class RegisterVO {
     /** 去除首尾空格后实际保存的用户名。 */
     private String username;
     /** 用户角色编码，自助注册固定为 {@code BUYER}（普通购票用户）。 */
-    private String roleCode;
+    private java.util.List<String> roles;
 }

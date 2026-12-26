@@ -1,0 +1,5 @@
+# 仅 Gateway、User、Ticket 和 Payment 加载，四个服务必须使用同一凭据。
+ticketing:
+  rbac:
+    # 网关身份头和服务间请求的认证密钥，至少 32 个字符。勿提交真实值。
+    token: "__INTERNAL_TOKEN__"

@@ -1,6 +1,6 @@
 spring:
   data:
-    # 网关与认证服务必须连接同一 Redis 逻辑库，共享登录会话。
+    # 与认证服务连接同一个 Redis 实例和逻辑库，网关才能读取登录时写入的会话。
     redis:
       host: "${REDIS_HOST:127.0.0.1}"
       port: ${REDIS_PORT:6379}
@@ -9,29 +9,35 @@ spring:
       timeout: 2s
   cloud:
     gateway:
-      # 网关访问下游时，连接超时按毫秒配置，响应超时使用带单位的时长。
-      httpclient:
-        connect-timeout: 3000
-        response-timeout: 5s
-      # Path 匹配请求路径，lb:// 后面是 Nacos 中的服务名。当前路由没有改写路径。
-      # 例如 POST /api/auth/login 转发后，认证服务收到的仍是 POST /api/auth/login。
-      routes:
-        - id: ticketing-auth
-          uri: lb://ticketing-auth
-          predicates:
-            - Path=/api/auth/**
-        - id: ticketing-user
-          uri: lb://ticketing-user
-          predicates:
-            - Path=/api/user/**
-        - id: ticketing-ticket
-          uri: lb://ticketing-ticket
-          predicates:
-            - Path=/api/events,/api/events/**,/api/orders,/api/orders/**,/api/tickets/**,/api/checkin,/api/checkin/**,/api/refund-requests,/api/refund-requests/**
-        - id: ticketing-payment
-          uri: lb://ticketing-payment
-          predicates:
-            - Path=/api/payment/**
+      server:
+        webflux:
+          # 网关访问下游时，连接超时按毫秒配置，响应超时使用带单位的时长。
+          httpclient:
+            connect-timeout: 3000
+            response-timeout: 5s
+          # Path 匹配请求路径，lb:// 后面是 Nacos 中的服务名。当前路由没有改写路径。
+          # 例如 POST /api/auth/login 转发后，认证服务收到的仍是 POST /api/auth/login。
+          routes:
+            - id: ticketing-auth
+              uri: lb://ticketing-auth
+              predicates:
+                - Path=/api/auth/**
+            - id: ticketing-user
+              uri: lb://ticketing-user
+              predicates:
+                - Path=/api/user/**
+            - id: ticketing-ticket
+              uri: lb://ticketing-ticket
+              predicates:
+                - Path=/api/events,/api/events/**,/api/orders,/api/orders/**,/api/tickets/**,/api/checkin,/api/checkin/**,/api/refund-requests,/api/refund-requests/**
+            - id: ticketing-payment
+              uri: lb://ticketing-payment
+              # 支付路由单独设置毫秒超时，给支付宝查单预留时间。
+              metadata:
+                connect-timeout: 3000
+                response-timeout: 10000
+              predicates:
+                - Path=/api/payment/**
 
 # 仅暴露健康检查端点，GET /actuator/health 在网关过滤器中允许匿名访问。
 management:

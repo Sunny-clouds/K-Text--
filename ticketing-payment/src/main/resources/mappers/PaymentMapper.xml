@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.training.ticketing.payment.mapper.PaymentMapper">
+    <!-- 关单请求可能先于支付页面抵达，只补齐缺少的记录，禁止覆盖已确认的状态。 -->
+    <insert id="init">
+        INSERT INTO payment_records(payment_no,order_id,order_no,user_id,amount_cents,expire_at,next_query_at)
+        VALUES(#{paymentNo},#{orderId},#{orderNo},#{userId},#{amountCents},#{expireAt},NOW(3))
+        ON DUPLICATE KEY UPDATE payment_no=payment_no
+    </insert>
+    <sql id="record">
+        SELECT payment_no,order_id,order_no,user_id,amount_cents,status,trade_no,expire_at,paid_at,created_at,closed_at
+        FROM payment_records
+    </sql>
+    <select id="lock" resultType="cn.training.ticketing.common.entity.PaymentRecord">
+        <include refid="record"/> WHERE payment_no=#{no} FOR UPDATE
+    </select>
+    <select id="byOrder" resultType="cn.training.ticketing.common.entity.PaymentRecord">
+        <include refid="record"/> WHERE order_id=#{id}
+    </select>
+    <select id="records" resultType="cn.training.ticketing.common.entity.PaymentRecord">
+        <include refid="record"/> WHERE user_id=#{buyer} ORDER BY created_at DESC,payment_no LIMIT #{offset},20
+    </select>
+    <select id="exceptions" resultType="cn.training.ticketing.common.entity.PaymentRecord">
+        <include refid="record"/> WHERE status='EXCEPTION'
+          OR (status IN ('CLOSING','WAIT_PAY') AND expire_at &lt; NOW()-INTERVAL 5 MINUTE)
+        ORDER BY updated_at DESC LIMIT 100
+    </select>
+    <update id="beginClose">
+        UPDATE payment_records SET status='CLOSING',next_query_at=NOW(3)
+        WHERE payment_no=#{no} AND status='WAIT_PAY'
+    </update>
+    <update id="observe">
+        UPDATE payment_records SET trade_no=#{tradeNo}
+        WHERE payment_no=#{paymentNo} AND trade_no IS NULL AND status IN ('WAIT_PAY','CLOSING')
+    </update>
+    <update id="paid">
+        UPDATE payment_records SET status='SUCCESS',trade_no=#{tradeNo},paid_at=#{paidAt}
+        WHERE payment_no=#{paymentNo}
+    </update>
+    <select id="missingConfirmed" resultType="int">
+        SELECT COUNT(*) FROM payment_notify_logs WHERE payment_no=#{no}
+        AND result='MISSING_AFTER_EXPIRY' AND created_at &lt;= NOW(3)-INTERVAL #{intervalSeconds} SECOND
+    </select>
+    <update id="closed">
+        UPDATE payment_records SET status='CLOSED',closed_at=NOW(3) WHERE payment_no=#{no}
+    </update>
+    <update id="conflict">UPDATE payment_records SET status='EXCEPTION' WHERE payment_no=#{no}</update>
+    <insert id="audit">
+        INSERT INTO payment_notify_logs(payment_no,notify_id,trade_no,trade_status,amount_cents,source,result)
+        VALUES(#{evidence.paymentNo},#{evidence.notifyId},#{evidence.tradeNo},#{evidence.state},
+               #{evidence.cents},#{evidence.source},#{result})
+    </insert>
+    <select id="due" resultType="string">
+        SELECT order_id FROM payment_records WHERE status IN ('WAIT_PAY','CLOSING') AND next_query_at &lt;= NOW(3)
+        ORDER BY next_query_at LIMIT #{batch}
+    </select>
+    <!-- 浏览器与后台共用查单频控，网络失败也要等待下一次允许的时间。 -->
+    <update id="claim">
+        UPDATE payment_records SET last_query_at=NOW(3),
+            next_query_at=TIMESTAMPADD(SECOND,IF(status='CLOSING',#{policy.closingSeconds},
+              LEAST(#{policy.initialSeconds}+query_count*#{policy.stepSeconds},#{policy.maxIntervalSeconds})),NOW(3)),
+            query_count=query_count+1
+        WHERE payment_no=#{no} AND status IN ('WAIT_PAY','CLOSING') AND next_query_at &lt;= NOW(3)
+    </update>
+    <insert id="enqueue">
+        INSERT INTO payment_outbox_events(event_id,payment_no,event_type,payload)
+        VALUES(#{eventId},SUBSTRING_INDEX(#{eventId},':',1),#{eventType},#{payload})
+    </insert>
+    <select id="pending" resultType="cn.training.ticketing.common.vo.PaymentVO$Notice">
+        SELECT event_id,event_type,payload FROM payment_outbox_events
+        WHERE sent_at IS NULL AND next_retry_at &lt;= NOW(3) ORDER BY next_retry_at LIMIT #{batch}
+    </select>
+    <update id="sent">UPDATE payment_outbox_events SET sent_at=NOW(3) WHERE event_id=#{id}</update>
+    <update id="retry">
+        UPDATE payment_outbox_events SET retry_count=retry_count+1,
+          next_retry_at=TIMESTAMPADD(SECOND,LEAST(#{maxSeconds},retry_count*2),NOW(3))
+        WHERE event_id=#{id} AND sent_at IS NULL
+    </update>
+</mapper>

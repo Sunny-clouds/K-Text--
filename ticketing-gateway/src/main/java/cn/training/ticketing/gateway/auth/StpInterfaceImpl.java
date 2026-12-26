@@ -1,29 +1,26 @@
 package cn.training.ticketing.gateway.auth;
 
+import cn.dev33.satoken.reactor.context.SaReactorSyncHolder;
 import cn.dev33.satoken.stp.StpInterface;
-import cn.dev33.satoken.stp.StpUtil;
-import cn.training.ticketing.common.constant.AuthConstants;
-import cn.training.ticketing.common.enums.UserRole;
+import cn.training.ticketing.common.security.AccessSnapshot;
 import org.springframework.stereotype.Component;
-
 import java.util.List;
 
-/** 为当前网关请求提供角色，供 StpUtil.checkRole 和 checkRoleOr 使用。 */
+/** 同一次请求只读取一次授权快照，多角色权限已去重。 */
 @Component
 public class StpInterfaceImpl implements StpInterface {
+    public static final String ACCESS = AccessSnapshot.class.getName();
 
-    /** 每个用户只有一种角色，来源是 Auth 登录时写入账号会话 的 role 字段。 */
-    @Override
-    public List<String> getRoleList(Object loginId, String loginType) {
-        var session = StpUtil.getSessionByLoginId(loginId, false);
-        Object value = session == null ? null : session.get(AuthConstants.ROLE_SESSION_KEY);
-        UserRole role = value instanceof String code ? UserRole.fromCode(code) : null;
-        return role == null ? List.of() : List.of(role.name());
+    /** 只允许读取本次请求对应用户的快照，避免用当前用户的权限判断其他账号。 */
+    private AccessSnapshot current(Object id) {
+        AccessSnapshot access = SaReactorSyncHolder.getExchange().getRequiredAttribute(ACCESS);
+        if (!access.id().equals(id.toString())) throw new SecurityException();
+        return access;
     }
 
-    /** 当前只做角色鉴权，暂未定义单独的权限码。 */
     @Override
-    public List<String> getPermissionList(Object loginId, String loginType) {
-        return List.of();
-    }
+    public List<String> getPermissionList(Object id, String type) { return current(id).permissions(); }
+
+    @Override
+    public List<String> getRoleList(Object id, String type) { return current(id).roles(); }
 }

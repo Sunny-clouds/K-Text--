@@ -5,9 +5,13 @@ spring:
   application:
     name: ticketing-payment
   config:
+    # 修改后重启对应服务。凭据、业务和中间件配置均由 Nacos 提供。
     import:
-      - "nacos:ticketing-common.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
-      - "nacos:${spring.application.name}.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
+      - "nacos:ticketing-internal.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
+      - "nacos:ticketing-common.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
+      - "nacos:ticketing-rocketmq.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
+      - "nacos:ticketing-alipay.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
+      - "nacos:ticketing-payment.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
   cloud:
     nacos:
       config:

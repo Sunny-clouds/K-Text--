@@ -1,7 +1,10 @@
 package cn.training.ticketing.gateway.config;
 
 import cn.dev33.satoken.SaManager;
-import cn.dev33.satoken.exception.NotRoleException;
+import cn.dev33.satoken.exception.NotPermissionException;
+import cn.dev33.satoken.exception.NotLoginException;
+import cn.training.ticketing.gateway.auth.*;
+import org.springframework.web.reactive.function.client.WebClient;
 import cn.dev33.satoken.reactor.context.SaReactorSyncHolder;
 import cn.dev33.satoken.reactor.filter.SaReactorFilter;
 import cn.dev33.satoken.router.SaRouter;
@@ -19,17 +22,28 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 
 import static cn.dev33.satoken.router.SaHttpMethod.*;
-import static cn.training.ticketing.common.enums.UserRole.*;
+
 
 /** 网关统一处理登录和角色权限。Nacos 的 routes 只负责选择下游服务。 */
 @Configuration
 public class SaTokenGatewayConfig {
 
-    /** 剩余 30 分钟以内才续期，避免每个请求都改写 Redis。 */
-    private static final long RENEW_THRESHOLD = 30 * 60;
+    @Bean
+    @org.springframework.cloud.client.loadbalancer.LoadBalanced
+    public WebClient.Builder accessBuilder() { return WebClient.builder(); }
+
+    /** 令牌有效期与续期阈值都来自 ticketing-sa-token.yml，启动时检查两者关系。 */
+    private final long renewThreshold;
+
+    public SaTokenGatewayConfig(
+            @org.springframework.beans.factory.annotation.Value("${ticketing.auth.renew-threshold-seconds}") long threshold,
+            @org.springframework.beans.factory.annotation.Value("${sa-token.timeout}") long timeout) {
+        if (threshold <= 0 || threshold >= timeout) throw new IllegalArgumentException("续期阈值必须大于零且小于令牌有效期");
+        this.renewThreshold = threshold;
+    }
 
     @Bean
-    public SaReactorFilter saReactorFilter() {
+    public SaReactorFilter saReactorFilter(AccessClient client) {
         return new RedisSaReactorFilter()
                 .addInclude("/**")
                 // 内部接口没有对外路由，直接返回 404，不泄露登录状态。
@@ -44,10 +58,13 @@ public class SaTokenGatewayConfig {
                 .setAuth(obj -> {
                     // 1. stop 结束本次鉴权，继续向下游放行。白名单同时限制方法和路径。
                     SaRouter.match(OPTIONS).stop();
+                    // 支付宝通知由支付服务验签，收银台凭证只能兑换一次。
+                    SaRouter.match(POST).match("/api/payment/alipay/notify").stop();
+                    SaRouter.match(GET).match("/api/payment/alipay/checkout/*").stop();
                     SaRouter.match(POST).match("/api/auth/login", "/api/auth/register").stop();
                     SaRouter.match(GET).match("/actuator/health").stop();
                     // 公开列表、已发布详情和票档。
-                    SaRouter.match(GET).match("/api/events/published", "/api/events/published/*", "/api/events/published/*/tiers").stop();
+                    SaRouter.match(GET).match("/api/events/published", "/api/events/published/*", "/api/events/published/*/tiers", "/api/events/published/*/stocks").stop();
 
                     // 2. 将前端的 Bearer 或兼容请求头交给 Sa-Token 查询 Redis 登录状态。
                     var exchange = SaReactorSyncHolder.getExchange();
@@ -58,31 +75,12 @@ public class SaTokenGatewayConfig {
                     StpUtil.setTokenValueToStorage(token);
                     StpUtil.checkLogin();
 
-                    // 3. 只认可四种角色。未单独限制的接口也必须有合法登录身份。
                     String userId = StpUtil.getLoginIdAsString();
                     long remaining = StpUtil.getTokenTimeout();
-                    if (StrUtil.isBlank(userId) || remaining < 0
-                            || StpUtil.getRoleList().isEmpty()) {
+                    if (StrUtil.isBlank(userId) || remaining < 0)
                         throw new IllegalArgumentException("登录身份无效");
-                    }
 
-                    // 4. 审核路径嵌套在活动路径下，必须排除主办方写权限规则，避免同时要求两种角色。
-                    SaRouter.match("/api/checkin/**")
-                            .check(r -> StpUtil.checkRole(GATE.name()));
-                    SaRouter.match("/api/events/reviews", "/api/events/reviews/**")
-                            .check(r -> StpUtil.checkRole(REVIEWER.name()));
-                    SaRouter.match("/api/events/**", "/api/tiers/**")
-                            .notMatch("/api/events/reviews", "/api/events/reviews/**")
-                            .match(POST, PUT, PATCH, DELETE)
-                            .check(r -> StpUtil.checkRole(ORGANIZER.name()));
-                    SaRouter.match("/api/orders/**", "/api/refund-requests/**")
-                            .check(r -> StpUtil.checkRoleOr(BUYER.name(), ORGANIZER.name()));
-                    SaRouter.match("/api/tickets/**")
-                            .check(r -> StpUtil.checkRoleOr(BUYER.name(), GATE.name()));
-                    SaRouter.match("/api/payment/**")
-                            .check(r -> StpUtil.checkRole(BUYER.name()));
-
-                    // 5. 注销直接删除当前令牌，不再维护额外的黑名单。
+                    // 3. 注销直接删除当前令牌，不再维护额外的黑名单。
                     SaRouter.match(POST).match("/api/auth/logout").check(r -> {
                         StpUtil.logout();
                         exchange.getResponse().setStatusCode(HttpStatus.OK);
@@ -90,13 +88,27 @@ public class SaTokenGatewayConfig {
                         SaRouter.back(JSONUtil.toJsonStr(Result.success(), JSONConfig.create().setIgnoreNullValue(false)));
                     });
 
-                    // 6. 接近过期才延长原令牌与账号会话的 TTL，前端无需替换令牌。
+                    // 4. 请求时核对登录版本，权限变更无需用户重新登录。
+                    // 登录版本用于判断令牌是否失效。角色变动只刷新权限，不要求用户重新登录。
+                    var access = client.load(userId);
+                    if (access == null || !userId.equals(access.id()) ||
+                            !String.valueOf(access.sessionVersion()).equals(
+                                    StpUtil.getTokenSession().getString(AuthConstants.SESSION_VERSION)))
+                        throw new IllegalArgumentException("登录已失效");
+                    // 先绑定快照，后面的 Sa-Token 权限检查和身份头转发共用这份数据。
+                    exchange.getAttributes().put(StpInterfaceImpl.ACCESS, access);
+                    var request = exchange.getRequest();
+                    // 逐项校验，任何一项缺失都会阻止请求到达业务服务。
+                    for (String code : PermissionRoutes.resolve(request.getMethod().name(), request.getURI().getRawPath()))
+                        StpUtil.checkPermission(code);
+
+                    // 5. 达到配置的续期阈值才延长原令牌与账号会话的 TTL，前端无需替换令牌。
                     long timeout = SaManager.getConfig().getTimeout();
-                    if (remaining <= RENEW_THRESHOLD && remaining < timeout) {
+                    if (remaining <= renewThreshold && remaining < timeout) {
                         StpUtil.renewTimeout(timeout);
                     }
                     exchange.getAttributes().put(UserIdFilter.USER_ID_ATTRIBUTE, userId);
-                    exchange.getAttributes().put(AuthConstants.USER_ROLE_HEADER, StpUtil.getRoleList().getFirst());
+
                 })
                 .setError(this::authError);
     }
@@ -113,11 +125,13 @@ public class SaTokenGatewayConfig {
 
     /** HTTP 状态用于区分未登录和无权限，响应体沿用项目的 code、msg、data。 */
     private String authError(Throwable error) {
-        boolean forbidden = error instanceof NotRoleException;
+        boolean forbidden = error instanceof NotPermissionException || error instanceof SecurityException;
+        // 服务不可用时返回 503，让客户端保留令牌，避免把临时故障当成会话过期。
+        boolean unavailable = !forbidden && !(error instanceof IllegalArgumentException || error instanceof NotLoginException);
         var response = SaReactorSyncHolder.getExchange().getResponse();
-        response.setStatusCode(forbidden ? HttpStatus.FORBIDDEN : HttpStatus.UNAUTHORIZED);
+        response.setStatusCode(unavailable ? HttpStatus.SERVICE_UNAVAILABLE : forbidden ? HttpStatus.FORBIDDEN : HttpStatus.UNAUTHORIZED);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        return JSONUtil.toJsonStr(Result.error(forbidden ? "权限不足" : "token无效"),
+        return JSONUtil.toJsonStr(Result.error(unavailable ? "鉴权服务不可用" : forbidden ? "权限不足" : "token无效"),
                 JSONConfig.create().setIgnoreNullValue(false));
     }
 }

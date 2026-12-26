@@ -4,7 +4,6 @@ import cn.training.ticketing.common.dto.EventsDto;
 import cn.training.ticketing.common.dto.TiersDto;
 import cn.training.ticketing.common.entity.Events;
 import cn.training.ticketing.common.entity.Tiers;
-import cn.training.ticketing.common.enums.UserRole;
 import cn.training.ticketing.common.cache.CatalogCache;
 import cn.training.ticketing.common.exception.BusinessException;
 import cn.training.ticketing.ticket.mapper.EventsMapper;
@@ -22,12 +21,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /** 隔离数据库与 Redis，覆盖审核流转、跨主办方访问和库存保护。 */
+/** 直接调用业务方法验证状态流转和异常传播。模拟 Mapper 不执行真实数据库事务。 */
 class EventsWorkflowTest {
     private final EventsMapper events = mock(EventsMapper.class);
     private final TiersMapper tiers = mock(TiersMapper.class);
     private final CurrentUser currentUser = mock(CurrentUser.class);
     private final CatalogCache cache = mock(CatalogCache.class);
-    private final EventsService service = new EventsServiceImpl(events, tiers, currentUser, cache);
+    private final EventsService service = new EventsServiceImpl(events, tiers, currentUser, cache, event -> {});
     private final Events event = new Events();
 
     EventsWorkflowTest() {
@@ -35,8 +35,7 @@ class EventsWorkflowTest {
         event.setOrganizerId("owner");
         event.setStatus("DRAFT");
         event.setSaleEnd(LocalDateTime.now().plusDays(1));
-        when(currentUser.require(UserRole.ORGANIZER)).thenReturn("owner");
-        when(currentUser.require(UserRole.REVIEWER)).thenReturn("reviewer");
+        when(currentUser.id()).thenReturn("owner");
         when(events.lock("e")).thenReturn(event);
         when(events.queryById("e")).thenReturn(event);
         when(tiers.list("e")).thenReturn(List.of(new Tiers()));
@@ -45,12 +44,16 @@ class EventsWorkflowTest {
     @Test
     void approvalIsRequiredAfterRejectionOrUnpublishing() {
         service.transition("e", SUBMIT);
+        when(currentUser.id()).thenReturn("reviewer");
         service.transition("e", REJECT);
+        when(currentUser.id()).thenReturn("owner");
         assertEquals("DRAFT", event.getStatus());
         service.transition("e", SUBMIT);
         assertNull(event.getReviewerId());
         assertThrows(BusinessException.class, () -> service.transition("e", PUBLISH));
+        when(currentUser.id()).thenReturn("reviewer");
         service.transition("e", APPROVE);
+        when(currentUser.id()).thenReturn("owner");
         assertThrows(BusinessException.class, () -> service.transition("e", REJECT));
         verifyNoInteractions(cache);
         service.transition("e", PUBLISH);
@@ -61,8 +64,15 @@ class EventsWorkflowTest {
     }
 
     @Test
+    void organizerWithReviewPermissionCannotApproveOwnEvent() {
+        service.transition("e", SUBMIT);
+        assertThrows(BusinessException.class, () -> service.transition("e", APPROVE));
+        assertNull(event.getReviewerId());
+    }
+
+    @Test
     void otherOwnerCannotDeleteOrEditTiers() {
-        when(currentUser.require(UserRole.ORGANIZER)).thenReturn("other");
+        when(currentUser.id()).thenReturn("other");
         var management = new TiersServiceImpl(service, tiers);
         assertThrows(BusinessException.class, () -> management.delete("e", "t"));
         assertThrows(BusinessException.class, () -> service.delete("e"));
@@ -90,7 +100,7 @@ class EventsWorkflowTest {
     @Test
     void copiesEventFieldsAndPreservesOwnership() {
         var start = LocalDateTime.of(2030, 1, 1, 10, 0, 0, 123456789);
-        var dto = new EventsDto("  音乐节  ", start, start.plusHours(1), start.plusHours(2), start.plusHours(3), null);
+        var dto = new EventsDto("  音乐节  ", start, start.plusHours(1), start.plusHours(2), start.plusHours(3), null, 6, 10);
         service.update("e", dto);
         assertEquals("音乐节", event.getName());
         assertEquals(start.withNano(123000000), event.getSaleStart());
@@ -117,7 +127,7 @@ class EventsWorkflowTest {
 
     private EventsDto request(List<TiersDto> items) {
         var start = LocalDateTime.of(2030, 1, 1, 10, 0);
-        return new EventsDto("音乐节", start, start.plusHours(1), start.plusHours(2), start.plusHours(3), items);
+        return new EventsDto("音乐节", start, start.plusHours(1), start.plusHours(2), start.plusHours(3), items, 6, 10);
     }
 
     @Test
@@ -175,7 +185,7 @@ class EventsWorkflowTest {
     void cannotEndDraftOrAnotherOwnersEvent() {
         assertThrows(BusinessException.class, () -> service.transition("e", END));
         event.setStatus("PUBLISHED");
-        when(currentUser.require(UserRole.ORGANIZER)).thenReturn("other");
+        when(currentUser.id()).thenReturn("other");
         assertThrows(BusinessException.class, () -> service.transition("e", END));
         verify(events, never()).update(any());
         verifyNoInteractions(cache);

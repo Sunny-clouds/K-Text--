@@ -1,0 +1,15 @@
+# 仅支付服务导入。以下凭据应来自同一个沙箱应用，真实值只在 Nacos 维护。
+ticketing:
+  alipay:
+    # 应用标识与收款商家 PID 按字符串保存。
+    app-id: "__APP_ID__"
+    seller-id: "__SELLER_ID__"
+    # 当前仅接入支付宝沙箱电脑网站支付。
+    gateway-url: "https://openapi-sandbox.dl.alipaydev.com/gateway.do"
+    product-code: FAST_INSTANT_TRADE_PAY
+    sign-type: RSA2
+    charset: UTF-8
+    format: json
+    # PKCS8 应用私钥负责签名，支付宝公钥负责响应及通知验签，均为单行 Base64。
+    private-key: "__PRIVATE_KEY__"
+    public-key: "__PUBLIC_KEY__"

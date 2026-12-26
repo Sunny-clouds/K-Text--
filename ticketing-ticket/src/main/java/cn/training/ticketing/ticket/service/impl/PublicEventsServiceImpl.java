@@ -4,6 +4,7 @@ import cn.training.ticketing.common.vo.PublishedEventDetailVO;
 import cn.training.ticketing.common.vo.PublishedEventVO;
 import cn.training.ticketing.common.vo.PublishedTierVO;
 import cn.training.ticketing.common.cache.CatalogCache;
+import cn.training.ticketing.common.cache.GrabCache;
 import cn.training.ticketing.common.exception.BusinessException;
 import cn.training.ticketing.ticket.mapper.EventsMapper;
 import cn.training.ticketing.ticket.mapper.TiersMapper;
@@ -23,6 +24,7 @@ public class PublicEventsServiceImpl implements PublicEventsService {
     private final EventsMapper events;
     private final TiersMapper tiers;
     private final CatalogCache cache;
+    private final GrabCache stock;
 
     @Override
     public List<PublishedEventVO> list() {
@@ -32,17 +34,20 @@ public class PublicEventsServiceImpl implements PublicEventsService {
     @Override
     @Transactional(readOnly = true)
     public PublishedEventDetailVO detail(String id) {
-        return cache.detail(id, () -> {
-            // 未发布与不存在使用相同响应，异常不会写入缓存。
-            var e = events.queryById(id);
-            if (e == null || !List.of("PUBLISHED", "ENDED").contains(e.getStatus()))
-                throw new BusinessException(NOT_FOUND, "活动不存在或未发布");
-            var items = tiers.list(id).stream()
-                    .map(t -> new PublishedTierVO(t.getId(), t.getName(), t.getUnitPriceCents(),
-                            "ENDED".equals(e.getStatus()) ? 0 : t.getAvailable())).toList();
-            return new PublishedEventDetailVO(e.getId(), e.getName(), e.getStatus(), e.getEndedAt(),
-                    e.getSaleStart(), e.getSaleEnd(),
-                    e.getCheckinStart(), e.getCheckinEnd(), items);
-        });
+        // 目录列表仍可缓存。余票取实时预占数量，避免两分钟的详情缓存遮住库存变化。
+        // 未发布与不存在使用相同响应，异常不会写入缓存。
+        var e = events.queryById(id);
+        if (e == null || !List.of("PUBLISHED", "ENDED").contains(e.getStatus()))
+            throw new BusinessException(NOT_FOUND, "活动不存在或未发布");
+        var rows = tiers.list(id);
+        var available = stock.available(e,rows);
+        var items = new java.util.ArrayList<PublishedTierVO>();
+        for (int i=0; i<rows.size(); i++) {
+            var t = rows.get(i);
+            items.add(new PublishedTierVO(t.getId(), t.getName(), t.getUnitPriceCents(),available.get(i)));
+        }
+        return new PublishedEventDetailVO(e.getId(), e.getName(), e.getStatus(), e.getEndedAt(),
+                e.getSaleStart(), e.getSaleEnd(),
+                e.getCheckinStart(), e.getCheckinEnd(), e.getMaxPerOrder(), e.getMaxPerUser(), items);
     }
 }

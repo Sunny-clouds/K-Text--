@@ -1,3 +1,34 @@
+# 票务库与库存、订单处理策略。
 spring:
   datasource:
     url: "jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/ticketing_ticket?characterEncoding=UTF-8&connectionTimeZone=Asia/Shanghai&sslMode=${MYSQL_SSL_MODE:PREFERRED}&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL:false}"
+  jackson:
+    deserialization:
+      # 防止购票张数被静默截断。
+      accept-float-as-int: false
+  task:
+    scheduling:
+      pool:
+        size: 4
+
+ticketing:
+  grab:
+    # 每位用户每秒允许的新请求数，重复请求先检查幂等。
+    rate-limit: 8
+    # 库存版本扫描、过期订单扫描间隔（毫秒）与单次关单数。
+    warm-ms: 3000
+    scan-ms: 10000
+    close-batch-size: 100
+    # 转发 Redis Stream 的间隔（毫秒）与终态缓存时长（秒）。
+    dispatch-ms: 150
+    result-ttl-seconds: 86400
+    stream:
+      # 每批最大条数、接管等待时间和未收到结果的重投间隔（毫秒）。
+      batch-size: 32
+      claim-idle-ms: 30000
+      retry-ms: 60000
+    outbox:
+      # 订单消息扫描间隔（毫秒）、每批条数、重试间隔上限（秒）。
+      scan-ms: 500
+      batch-size: 100
+      max-retry-seconds: 60

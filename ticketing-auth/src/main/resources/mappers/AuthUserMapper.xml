@@ -7,22 +7,34 @@
         <result property="id" column="id" jdbcType="VARCHAR"/>
         <result property="username" column="username" jdbcType="VARCHAR"/>
         <result property="passwordHash" column="password_hash" jdbcType="VARCHAR"/>
-        <result property="roleCode" column="role_code" jdbcType="VARCHAR"/>
+        <result property="sessionVersion" column="session_version" jdbcType="BIGINT"/>
         <result property="enabled" column="enabled" jdbcType="INTEGER"/>
         <result property="createdAt" column="created_at" jdbcType="TIMESTAMP"/>
     </resultMap>
 
     <!-- 注册时用于用户名查重，登录时用于取出密码哈希和账号状态 -->
     <select id="queryByUsername" resultMap="AuthUsersMap">
-        SELECT id, username, password_hash, role_code, enabled, created_at
+        SELECT id, username, password_hash, session_version, enabled, created_at
         FROM users
         WHERE username = #{username}
     </select>
 
     <!-- 新增用户：密码字段保存的是业务层加密后的 BCrypt 哈希，而非明文 -->
     <insert id="insert">
-        INSERT INTO users (id, username, password_hash, role_code, enabled, created_at)
-        VALUES (#{id}, #{username}, #{passwordHash}, #{roleCode}, #{enabled}, #{createdAt})
+        INSERT INTO users (id, username, password_hash, enabled, created_at)
+        VALUES (#{id}, #{username}, #{passwordHash}, #{enabled}, #{createdAt})
     </insert>
 
+    <!-- 用 INSERT SELECT 把默认角色的查找和分配合成一条语句。未匹配到启用角色时影响行数为零。 -->
+    <insert id="assignBuyer">
+        INSERT INTO user_roles(user_id,role_id)
+        SELECT #{id},id FROM roles WHERE role_code='BUYER' AND enabled=1
+    </insert>
+    <!-- 登录和网关鉴权使用相同的视图，保证停用角色和重复权限的处理方式一致。 -->
+    <select id="roles" resultType="string">
+        SELECT role_code FROM effective_roles WHERE user_id=#{id} ORDER BY role_code
+    </select>
+    <select id="permissions" resultType="string">
+        SELECT permission_code FROM effective_permissions WHERE user_id=#{id} ORDER BY permission_code
+    </select>
 </mapper>

@@ -1,97 +1,79 @@
-# 活动票务微服务基础工程
+# 票岛 · 活动票务微服务
 
-六天课堂第一天从这里开始搭建或对照，只有模块、坐标、配置与启动类。业务接口、SQL 业务表、权限、Seata、支付宝沙箱逻辑由学生分日实现。课前单体业务体验站使用另一套工程，勿把体验站的实现复制进本工程。
+支持活动审核、多票档售票、异步抢票、订单查询与取消、支付宝沙箱支付和库存结算。尚未完成电子票、扫码核销、退款和正式支付。继续开发请先读 [新会话交接文档](HANDOFF.md)。
 
-## 七个 Maven 模块
+## 本机快速启动
 
-| 模块 | 作用 | 端口 | MySQL |
-| --- | --- | ---: | --- |
-| ticketing-cloud | 根 POM、依赖版本管理 | — | — |
-| ticketing-common | 普通 JAR、DTO/VO/工具包 | — | — |
-| ticketing-gateway | Gateway、Sa-Token、Nacos、Reactive Redis、LoadBalancer | 18100 | 无 |
-| ticketing-auth | 认证服务，登录注册、用 Sa-Token 和 Redis 管理会话，BCrypt 加密密码 | 18104 | ticketing_user |
-| ticketing-user | 用户服务，MyBatis/Nacos/Redis | 18101 | ticketing_user |
-| ticketing-ticket | 票务服务，MyBatis/Nacos/Redis/Feign | 18102 | ticketing_ticket |
-| ticketing-payment | 支付服务，MyBatis/Nacos/Redis/Feign | 18103 | ticketing_payment |
+以下步骤适用于已有数据库和 Nacos 配置的 Windows 开发机。前端位于 `E:\piaowu\nginx-1.30.8\html`，与后端仓库分开，需单独备份和交付。
 
-父 POM：Java 21、Spring Boot 3.5.4、Spring Cloud 2025.0.0、Spring Cloud Alibaba 2025.0.0.0、MyBatis 3.0.3。BOM 管理 Seata 2.5.0，Nacos Client 显式指定为 3.1.0（覆盖 BOM 默认管理的 3.0.3）；父 POM 预管 Redisson 3.27.2 与支付宝 Java SDK 4.34.0.ALL。Gateway 不依赖 Web MVC、MyBatis 或 MySQL；认证和鉴权由 Sa-Token 实现，仅密码的加密与校验使用 BCrypt。
+1. 使用 JDK 21 和 Maven 3.9。启动 MySQL 8（3306）、Redis（6379）、Nacos（8848 和 9848）、RocketMQ NameServer（9876）及 Broker。Redis 需支持 XAUTOCLAIM 和 GETDEL。当前流程无需 Seata。
+2. 在 [Nacos 控制台](http://localhost:8080/) 检查下方 9 份配置。命名空间 ID 为 `e60ebc59-e838-426f-915e-bfbc7ff173d0`，分组为 `TICKETING_DEV`。
+3. 在工程根目录构建。Maven 未加入 PATH 时使用本机绝对路径。
 
-## 1. 准备本机中间件
-
-| 环境 | 本地默认 |
-| --- | --- |
-| JDK / Maven | 21 / 3.9 |
-| Nacos | Server 3.3.0 单机，8848 与客户端 gRPC 9848 |
-| MySQL 8 | 127.0.0.1:3306，一个实例建三个库 |
-| Redis | 单机 127.0.0.1:6379，默认 DB 0 |
-| Seata | 2.1.0 单机（Day32 启用），8091 |
-| Nginx | 18184（H5 联调与交付） |
-
-Windows Nacos 安装目录启动：`bin\startup.cmd -m standalone`。启动 MySQL 与 Redis；用 MySQL 管理账号运行 [建库 SQL](sql/00-create-databases.sql)，只初始化三个空库。按本地环境准备开发账号，例如：
-
-```sql
-CREATE USER 'ticketing'@'127.0.0.1' IDENTIFIED BY '换成自己的密码';
-GRANT SELECT, INSERT, UPDATE, DELETE ON ticketing_user.* TO 'ticketing'@'127.0.0.1';
-GRANT SELECT, INSERT, UPDATE, DELETE ON ticketing_ticket.* TO 'ticketing'@'127.0.0.1';
-GRANT SELECT, INSERT, UPDATE, DELETE ON ticketing_payment.* TO 'ticketing'@'127.0.0.1';
+```powershell
+Set-Location 'E:\活动票务微服务基础工程'
+java -version
+& 'E:\apache-maven-3.9.12\bin\mvn.cmd' package
 ```
 
-分日建表参考由讲义提供，使用本地管理账号执行 DDL，应用账号只负责业务 DML。不同组隔离数据库与 Nacos、Redis；不使用生产环境的账号或密钥。
+4. 在 IDEA 重新加载 Maven，按下表顺序启动各 Application。先确认端口没有旧实例。也可在各自终端运行对应 JAR，例如 `java -jar .\ticketing-ticket\target\ticketing-ticket-1.0.0-SNAPSHOT.jar`。
+5. 在 `E:\piaowu\nginx-1.30.8` 运行 `.\nginx.exe -t` 检查配置。若尚未启动 Nginx，再运行 `.\nginx.exe`。前端通过 `/api/` 访问网关。浏览器在同一标签页访问 [购票首页](http://localhost:18084/)，沙箱回跳也使用 localhost。
+6. 在 PowerShell 验证健康状态和公开路由。
 
-## 2. 发布 Nacos 配置
+```powershell
+foreach ($port in 18101,18104,18102,18103,18100) {
+    $status = Invoke-RestMethod "http://127.0.0.1:$port/actuator/health"
+    Write-Host $port $status.status
+}
+Invoke-RestMethod 'http://localhost:18084/api/events/published'
+```
 
-打开 Nacos 控制台（127.0.0.1:8848/nacos），命名空间 public（或本组专用），Group=TICKETING_DEV，格式 YAML。保留模板中的环境变量占位。
+## 服务与代码
 
-| Data ID | 配置模板 | 内容 |
+根 [pom.xml](pom.xml) 管理 Spring Boot 3.5.4、Spring Cloud 2025.0.0、Spring Cloud Alibaba 2025.0.0.0、MyBatis 3.0.3、Sa-Token 1.46.0 和支付宝 SDK。Vue 3 与 Element Plus 由前端静态页面加载。
+
+| 启动类 | 模块及端口 | 主要职责 |
 | --- | --- | --- |
-| ticketing-common.yml | [公共配置](nacos/ticketing-common.yml) | 三个业务服务共用连接池、Redis、缓存、MyBatis |
-| ticketing-user.yml | [用户配置](nacos/ticketing-user.yml) | 用户库 JDBC |
-| ticketing-ticket.yml | [票务配置](nacos/ticketing-ticket.yml) | 票务库 JDBC |
-| ticketing-payment.yml | [支付配置](nacos/ticketing-payment.yml) | 支付库 JDBC |
-| ticketing-auth.yml | [认证配置](nacos/ticketing-auth.yml) | 认证服务复用的用户库 JDBC |
-| ticketing-sa-token.yml | [会话配置](nacos/ticketing-sa-token.yml) | Auth 和 Gateway 使用同一份配置 |
-| ticketing-gateway.yml | [网关配置](nacos/ticketing-gateway.yml) | Redis 与 lb:// 路由，无数据库配置 |
+| UserApplication | [ticketing-user](ticketing-user/src/main) · 18101 | 账号、角色、权限与用户信息 |
+| AuthApplication | [ticketing-auth](ticketing-auth/src/main) · 18104 | 注册、登录、Redis 会话 |
+| TicketApplication | [ticketing-ticket](ticketing-ticket/src/main) · 18102 | 活动、票档、库存、抢票、订单及支付结算 |
+| PaymentApplication | [ticketing-payment](ticketing-payment/src/main) · 18103 | 沙箱收银台、通知验签、主动查单、关单和补偿 |
+| GatewayApplication | [ticketing-gateway](ticketing-gateway/src/main) · 18100 | 鉴权、续期、身份头清理和路由 |
 
-业务服务先读取 common 再读取各自配置，认证服务复用用户库的 JDBC 配置。网关和认证服务另加载 ticketing-sa-token.yml；`/internal/**` 没有对外路由。配置变更后重启对应服务。
+[ticketing-common](ticketing-common/src/main/java/cn/training/ticketing/common) 是共享库，包含配置绑定、DTO、实体、VO、缓存和工具类。业务模块按 controller、service、mapper、mq、task 分层。SQL 与 Lua 位于各模块的 `src/main/resources`。
 
-认证服务调用 StpUtil.login() 创建随机令牌，角色写入 Redis 账号会话。Auth 和 Gateway 必须使用同一 Redis 数据库及 Sa-Token 配置。网关支持 Authorization: Bearer、satoken 和 token 请求头。剩余 30 分钟以内且通过权限校验时续期到两小时，令牌不变。POST /api/auth/logout 注销当前令牌，使用相同令牌的客户端同时失效。网关转发前清理身份头，业务服务只接受可信网关的请求。
+## 数据库与配置
 
-## 3. 构建与启动
+**本机数据库已迁移。当前工作区缺少完整建库脚本和历史迁移目录。** 新环境需先取得可信的结构备份及角色、权限、授权关系等初始化数据，或恢复经核对的原始迁移脚本。不要在已有业务库上直接重跑历史迁移。仅创建空库无法完成业务初始化。
 
-根目录执行 `mvn.cmd -DskipTests package`；首次需 Maven 仓库可达。各服务按需设置连接配置，例如：
-
-```powershell
-$env:MYSQL_USER = 'ticketing'
-$secret = Read-Host 'MySQL 开发账号密码' -AsSecureString
-$env:MYSQL_PASSWORD = [System.Net.NetworkCredential]::new('', $secret).Password
-```
-
-| 环境变量 | 何时设置 |
+| MySQL 库 | 关键表及视图 |
 | --- | --- |
-| NACOS_SERVER_ADDR / NACOS_NAMESPACE / NACOS_GROUP | Nacos 地址、命名空间 ID、服务组 |
-| NACOS_USERNAME / NACOS_PASSWORD | Nacos 开认证时 |
-| MYSQL_HOST / MYSQL_PORT | 默认 127.0.0.1 / 3306 |
-| MYSQL_USER / MYSQL_PASSWORD | 用户名与本机密码 |
-| MYSQL_SSL_MODE / MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL | JDBC 默认优先 TLS、禁止自动获取公钥；仅本地受信环境按实际配置调整 |
-| REDIS_HOST / REDIS_PORT / REDIS_DATABASE | 默认 127.0.0.1 / 6379 / 0 |
-| REDIS_USER / REDIS_PASSWORD | Redis ACL/密码 |
-| GATEWAY_SERVICE_PORT / USER_SERVICE_PORT / TICKET_SERVICE_PORT / PAYMENT_SERVICE_PORT / AUTH_SERVICE_PORT | 默认 18100–18104 |
+| ticketing_user | users、roles、permissions、user_roles、role_permissions、effective_roles、effective_permissions |
+| ticketing_ticket | events、tiers、grab_requests、orders、order_items、order_logs、user_event_quota、outbox_events、order_inbox_events |
+| ticketing_payment | payment_records、payment_notify_logs、payment_outbox_events |
 
-各服务使用独立终端启动（也可在 IDE 中启动对应 Application）：
+仓库 [nacos](nacos/) 目录只保留模板。真实密码、服务间密钥和支付宝参数由配置中心提供，勿用模板占位符覆盖已发布值。
 
-```powershell
-java -jar .\ticketing-auth\target\ticketing-auth-1.0.0-SNAPSHOT.jar
-java -jar .\ticketing-user\target\ticketing-user-1.0.0-SNAPSHOT.jar
-java -jar .\ticketing-ticket\target\ticketing-ticket-1.0.0-SNAPSHOT.jar
-java -jar .\ticketing-payment\target\ticketing-payment-1.0.0-SNAPSHOT.jar
-java -jar .\ticketing-gateway\target\ticketing-gateway-1.0.0-SNAPSHOT.jar
-```
+| Data ID | 用途 |
+| --- | --- |
+| [ticketing-common.yml](nacos/ticketing-common.yml) | 数据源、Redis、MyBatis、订单支付时限和日志 |
+| [ticketing-internal.yml](nacos/ticketing-internal.yml) | 网关、用户、票务和支付共享的服务间凭据 |
+| [ticketing-sa-token.yml](nacos/ticketing-sa-token.yml) | 登录策略和续期阈值 |
+| [ticketing-gateway.yml](nacos/ticketing-gateway.yml) | WebFlux 路由、超时、与认证服务相同的 Redis 会话库 |
+| [ticketing-user.yml](nacos/ticketing-user.yml) | 用户及认证服务共用的 JDBC 地址 |
+| [ticketing-ticket.yml](nacos/ticketing-ticket.yml) | 票务库、限流、预热、消息和关单扫描 |
+| [ticketing-rocketmq.yml](nacos/ticketing-rocketmq.yml) | 生产和消费参数、抢票与支付主题 |
+| [ticketing-payment.yml](nacos/ticketing-payment.yml) | 支付库、通知和返回地址、查单和关单策略 |
+| [ticketing-alipay.yml](nacos/ticketing-alipay.yml) | 沙箱应用、商家标识、网关和密钥 |
 
-## 4. 第一天下课以前
+各服务的 `application.yml` 当前导入项均使用 `refreshEnabled=true`。配置监听开启不保证 SDK、线程池、消息客户端或定时任务自动重建。修改这些参数或凭据后协调重启相关服务并实测。当前学习环境的 Nacos 曾允许匿名读取，限制在可信网络内，勿对公网开放。
 
-1. Nacos 服务列表中看到同组四个服务。
-2. 浏览器分别访问 18100、18101、18102、18103 的 /actuator/health；依赖正常应为 UP。
-3. 验证网关按 /api/user/**、/api/events/**、/api/payment/** 等路径匹配；业务 Controller 还未写，返回 404 属正常。内部路径不经过网关。
-4. 尚未添加 Mapper 时出现扫描提示属正常。日后使用 @Mapper、XML mapper 目录；票务第一次业务查询时练习 Redis 缓存。
+## 业务验收与排查
 
-从第二天起按正式讲义 Day31–Day35 自己添加功能：10 张业务表，2 张 undo_log 技术表，最终打包四个服务 JAR + H5 静态包。支付宝密钥文件和本地运行配置不进入共享源码。
+1. 在 [管理页](http://localhost:18084/manage.html) 建活动，设置单笔 2 张、每人 7 张并添加两个票档。重新打开确认限购数和价格，由另一名审核员审核通过，再由主办方发布。
+2. 购票人在售票期提交订单。网络重试沿用原 requestId。QUEUED 表示排队，SUCCESS 表示创建订单，付款状态在 [订单中心](http://localhost:18084/orders.html) 查看。取消未发起支付的订单，检查库存和额度只回补一次。
+3. 沙箱付款后核对支付流水 SUCCESS、订单 PAID、预占转已售。金额按分存储。浏览器回跳仅展示状态，后台通过主动查单或验签后的通知确认收款。
+4. 真实回调仅转发公网 HTTPS 的 `POST /api/payment/alipay/notify` 至 `http://127.0.0.1:18100/api/payment/alipay/notify`。在 Nacos 的 `ticketing-payment.yml` 设置 `ticketing.payment.notify-url` 为完整公网地址，重启 Payment 后重新发起支付。留空时依靠主动查单。
+5. 排队过久依次查 Redis Stream、TicketGrabV1 消费进度、grab_requests 和 outbox_events。收款后未结算则查 payment_notify_logs、payment_outbox_events、TicketPaymentV1 和 order_inbox_events。已发起支付的订单进入 CLOSING 后保留库存，勿手工加票或直接改为已付。
+
+回归执行 `mvn test`，完整打包执行 `mvn package`。单元测试不覆盖真实支付、公网回调或高并发性能。联调使用独立数据库、Redis 库、服务发现组和 MQ 主题。

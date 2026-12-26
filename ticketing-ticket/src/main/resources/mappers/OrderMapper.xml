@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.training.ticketing.ticket.mapper.OrderMapper">
+    <sql id="receipt">SELECT id,user_id,event_id,request_id,request_hash,stock_version,status,fail_reason FROM grab_requests</sql>
+    <select id="request" resultType="cn.training.ticketing.common.entity.GrabRequest">
+        <include refid="receipt"/> WHERE user_id=#{user} AND request_id=#{request}
+    </select>
+    <select id="byId" resultType="cn.training.ticketing.common.entity.GrabRequest">
+        <include refid="receipt"/> WHERE id=#{id}
+    </select>
+    <!-- 请求结果、订单和库存同事务提交。重复键由事务外层读取原结果。 -->
+    <insert id="claim">
+        INSERT INTO grab_requests(id,user_id,event_id,request_id,request_hash,stock_version,status,fail_reason)
+        VALUES(#{id},#{userId},#{eventId},#{requestId},#{requestHash},#{stockVersion},#{status},#{failReason})
+    </insert>
+    <!-- 直接从本事务中的抢票流水取得用户与活动，确保订单归属和预占一致。 -->
+    <insert id="insert">
+        INSERT INTO orders(id,order_no,user_id,event_id,event_name,total_quantity,total_amount_cents,status,expire_at)
+        SELECT id,#{orderNo},user_id,event_id,#{eventName},#{totalQuantity},#{totalAmountCents},#{status},#{expireAt}
+        FROM grab_requests WHERE id=#{id}
+    </insert>
+    <insert id="insertItems">
+        INSERT INTO order_items(order_id,tier_id,tier_name,unit_price_cents,quantity,amount_cents) VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{id},#{i.tierId},#{i.tierName},#{i.unitPriceCents},#{i.quantity},#{i.amountCents})
+        </foreach>
+    </insert>
+    <select id="items" resultType="cn.training.ticketing.common.vo.OrderVO$Item">
+        SELECT tier_id,tier_name,unit_price_cents,quantity,amount_cents FROM order_items WHERE order_id=#{id} ORDER BY tier_id
+    </select>
+    <select id="logs" resultType="cn.training.ticketing.common.vo.OrderVO$Log">
+        SELECT action,to_status,created_at FROM order_logs WHERE order_id=#{id} ORDER BY id
+    </select>
+    <insert id="log">
+        INSERT INTO order_logs(order_id,from_status,to_status,action,operator_id)
+        VALUES(#{id},#{previous},#{status},#{action},#{actor})
+    </insert>
+    <!-- 首次下单时创建额度行。遇到并发插入或已有记录，保留当前占用量。 -->
+    <insert id="initQuota">
+        INSERT INTO user_event_quota(event_id,user_id) VALUES(#{event},#{user})
+        ON DUPLICATE KEY UPDATE occupied_quantity=occupied_quantity
+    </insert>
+    <!-- 校验和累加放在同一条 UPDATE 中，防止两个请求各自检查通过后合计超限。 -->
+    <update id="quota">
+        UPDATE user_event_quota SET occupied_quantity=occupied_quantity+#{change}
+        WHERE event_id=#{event} AND user_id=#{user} AND occupied_quantity+#{change} BETWEEN 0 AND #{limit}
+    </update>
+    <select id="quotas" resultType="cn.training.ticketing.common.vo.OrderVO$Quota">
+        SELECT user_id,occupied_quantity FROM user_event_quota WHERE event_id=#{event} AND occupied_quantity>0
+    </select>
+    <!-- 正数预占，负数回补。两个库存字段同步变化，始终满足总量约束。 -->
+    <update id="stock">
+        UPDATE tiers SET available=available-#{change},held=held+#{change}
+        WHERE event_id=#{event} AND id=#{tier} AND available>=#{change} AND held+#{change}>=0
+    </update>
+    <sql id="summary">
+        SELECT o.id,o.order_no,o.event_id,o.event_name,o.total_quantity,o.total_amount_cents,
+               o.status,o.expire_at,o.created_at,o.close_reason FROM orders o
+    </sql>
+    <select id="order" resultType="cn.training.ticketing.common.vo.OrderVO$Summary">
+        <include refid="summary"/> WHERE o.id=#{id}
+    </select>
+    <!-- 只有待支付订单可以变更。延时消息还需核对数据库时间，防止提前释放。 -->
+    <update id="close">
+        UPDATE orders SET status=#{status},close_reason=#{reason},closed_at=NOW(3)
+        WHERE id=#{id} AND payment_no IS NULL AND status='PENDING_PAYMENT'
+        <if test="reason == 'PAYMENT_TIMEOUT'">AND expire_at &lt;= NOW(3)</if>
+    </update>
+    <!-- 同时扫描超时和主办方提前结束的活动，补偿漏投或延迟的消息。 -->
+    <select id="expired" resultType="string">
+        SELECT o.id FROM orders o JOIN events e ON e.id=o.event_id
+        WHERE o.status='PENDING_PAYMENT' AND (o.expire_at &lt;= NOW(3) OR e.status='ENDED')
+        ORDER BY o.expire_at LIMIT #{batch}
+    </select>
+    <select id="list" resultType="cn.training.ticketing.common.vo.OrderVO$Summary">
+        <include refid="summary"/> JOIN events e ON e.id=o.event_id
+        <where>
+            <choose>
+                <when test="owner != null">e.organizer_id=#{owner}</when>
+                <otherwise>o.user_id=#{buyer}</otherwise>
+            </choose>
+            <if test="event != null and event != ''">AND o.event_id=#{event}</if>
+            <if test="status != null and status != ''">AND o.status=#{status}</if>
+            <if test="number != null and number != ''">AND o.order_no=#{number}</if>
+        </where>
+        ORDER BY o.created_at DESC,o.id LIMIT #{size} OFFSET #{offset}
+    </select>
+    <!-- 订单数包含所有状态，销量与实收仅计算已付款记录，金额单位为分。 -->
+    <select id="stats" resultType="cn.training.ticketing.common.vo.OrderVO$Stats">
+        SELECT COUNT(*),COALESCE(SUM(o.status='PENDING_PAYMENT'),0),
+               COALESCE(SUM(IF(o.status='PAID',o.total_quantity,0)),0),
+               COALESCE(SUM(IF(o.status='PAID',o.total_amount_cents,0)),0)
+        FROM orders o JOIN events e ON e.id=o.event_id WHERE e.organizer_id=#{owner}
+        <if test="event != null and event != ''">AND o.event_id=#{event}</if>
+    </select>
+    <insert id="enqueue">
+        INSERT INTO outbox_events(business_id,event_type) VALUES(#{id},#{type})
+    </insert>
+    <!-- 按到期顺序分批投递。多个实例可能读到同一任务，缓存更新和关单必须幂等。 -->
+    <select id="notices" resultType="cn.training.ticketing.common.vo.OrderVO$Notice">
+        SELECT id,business_id,event_type FROM outbox_events WHERE sent_at IS NULL AND next_retry_at &lt;= NOW(3)
+        ORDER BY next_retry_at,id LIMIT #{batch}
+    </select>
+    <update id="sent">UPDATE outbox_events SET sent_at=NOW(3) WHERE id=#{id}</update>
+    <!-- 失败后逐步延长重试间隔，最长 60 秒。已成功的任务不再更新。 -->
+    <update id="retry">
+        UPDATE outbox_events SET retry_count=retry_count+1,next_retry_at=TIMESTAMPADD(SECOND,LEAST(retry_count*2,#{maxSeconds}),NOW(3))
+        WHERE id=#{id} AND sent_at IS NULL
+    </update>
+    <!-- 锁定读返回最新状态，即使上游查询已经创建一致性快照。 -->
+    <select id="lockOrder" resultType="string">SELECT status FROM orders WHERE id=#{id} FOR UPDATE</select>
+    <update id="registerPayment">
+        UPDATE orders SET payment_no=CONCAT('A',order_no),payment_channel='ALIPAY',payment_started_at=NOW(3)
+        WHERE id=#{id} AND payment_no IS NULL AND status='PENDING_PAYMENT' AND expire_at>NOW(3)
+    </update>
+    <select id="payment" resultType="cn.training.ticketing.common.message.PaymentEvent">
+        SELECT id,order_no,user_id,payment_no,total_amount_cents,expire_at,paid_at FROM orders WHERE id=#{id}
+    </select>
+    <!-- 已经签发过收银台时，先冻结支付入口，渠道确认之前不释放库存。 -->
+    <update id="closing">
+        UPDATE orders SET status='CLOSING',closing_at=NOW(3),close_reason=#{reason}
+        WHERE id=#{id} AND status='PENDING_PAYMENT' AND payment_no IS NOT NULL
+        <if test="reason == 'PAYMENT_TIMEOUT'">AND expire_at &lt;= NOW(3)</if>
+    </update>
+    <update id="settle">
+        UPDATE orders SET status='PAID',paid_at=#{paid},close_reason=NULL
+        WHERE id=#{id} AND status IN ('PENDING_PAYMENT','CLOSING')
+    </update>
+    <update id="sell">
+        UPDATE tiers SET held=held-#{quantity},sold=sold+#{quantity}
+        WHERE id=#{tier} AND event_id=#{event} AND held>=#{quantity}
+    </update>
+    <update id="finishClose">
+        UPDATE orders SET status=#{status},closed_at=NOW(3) WHERE id=#{id} AND status='CLOSING'
+    </update>
+    <select id="received" resultType="int">SELECT COUNT(*) FROM order_inbox_events WHERE event_id=#{key}</select>
+    <insert id="recordPayment">
+        INSERT INTO order_inbox_events(event_id,order_id,result) VALUES(#{key},#{id},#{result})
+    </insert>
+</mapper>

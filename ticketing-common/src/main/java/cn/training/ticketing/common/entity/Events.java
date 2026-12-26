@@ -26,6 +26,12 @@ public class Events implements Serializable {
      * 所属主办方用户ID，关联用户库users.id
      */
     private String organizerId;
+    /** 一笔订单内所有票档的合计张数上限。 */
+    private Integer maxPerOrder;
+    /** 同一账号在本活动的累计购票上限，取消或关单后对应额度可再次使用。 */
+    private Integer maxPerUser;
+    /** 发布、结束及重新预热时递增，过期的队列消息不能占用新一轮库存。 */
+    private long stockVersion;
     /**
      * 审核员用户ID，关联用户库users.id，未审核时为空
      */

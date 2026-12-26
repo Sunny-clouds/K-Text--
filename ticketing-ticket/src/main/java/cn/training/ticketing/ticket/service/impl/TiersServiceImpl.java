@@ -25,6 +25,7 @@ public class TiersServiceImpl implements TiersService {
 
     @Override
     public List<Tiers> list(String eventId) {
+        // 拥有票档读取权限后，还要确认目标活动归当前用户所有。
         events.owned(eventId, false);
         return tiers.list(eventId);
     }
@@ -45,6 +46,7 @@ public class TiersServiceImpl implements TiersService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Tiers create(String eventId, TiersDto dto) {
+        // 先锁活动行再检查草稿状态，防止检查通过后活动被另一个请求提交审核。
         draft(events.owned(eventId, true));
         Tiers tier = TierConverter.create(eventId, dto);
         allowed(tiers.insert(tier) == 1, "票档保存失败");
@@ -68,6 +70,7 @@ public class TiersServiceImpl implements TiersService {
     public void delete(String eventId, String id) {
         draft(events.owned(eventId, true));
         unused(find(eventId, id));
+        // 以数据库实际删除行数为准，库存状态变化导致删除失败时回滚。
         allowed(tiers.deleteById(eventId, id) == 1, "库存状态已变化");
     }
 }

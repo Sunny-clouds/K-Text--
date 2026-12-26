@@ -28,7 +28,7 @@ import java.util.UUID;
  * <p>
  * 注册流程：规范化用户名并校验密码长度 → 查询用户名是否重复 → 用 BCrypt 加密密码
  * → 写入默认角色为 BUYER 的用户。登录流程：查询用户并校验 BCrypt 密码 → 检查账号状态
- * → 由 Sa-Token 签发登录令牌 → 将角色保存到 Redis 账号会话。控制层不直接访问数据库，持久化操作均委托给 Mapper。
+ * → 由 Sa-Token 签发登录令牌 → 把账号版本保存到 Redis 令牌会话。控制层不直接访问数据库，持久化操作均委托给 Mapper。
  * </p>
  */
 @Service
@@ -48,6 +48,7 @@ public class AuthServiceImpl implements AuthService {
      * @return 不含密码信息的注册结果
      */
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public RegisterVO register(RegisterDTO dto) {
         // 用户名用于查重，明文密码只交给密码编码器。
         String username = dto.getUsername();
@@ -64,22 +65,24 @@ public class AuthServiceImpl implements AuthService {
         BeanUtils.copyProperties(dto, user, "password");
         // 只保存不可逆的 BCrypt 哈希，数据库和响应中都不会出现明文密码。
         user.setPasswordHash(passwordEncoder.encode(password));
-        user.setRoleCode(UserRole.BUYER.name());
         // 数据库中使用整数 1 表示账号启用。
         user.setEnabled(1);
         user.setCreatedAt(LocalDateTime.now());
         try {
             authUserMapper.insert(user);
+            // 注册和分配默认角色共用事务。角色不存在或已停用时，回滚刚插入的用户。
+            if (authUserMapper.assignBuyer(user.getId()) != 1)
+                throw new BusinessException(Kind.CONFLICT, "默认角色不可用");
         } catch (DuplicateKeyException ex) {
             // 并发注册同一用户名时，先查后插仍可能撞上唯一索引，这里转换成同样的业务错误。
             throw new BusinessException(Kind.CONFLICT, "用户名已存在");
         }
-        // 只返回 id、username、roleCode，明确排除 passwordHash。
-        return new RegisterVO(user.getId(), user.getUsername(), user.getRoleCode());
+        // 只返回 id、username、roles，明确排除 passwordHash。
+        return new RegisterVO(user.getId(), user.getUsername(), java.util.List.of(UserRole.BUYER.name()));
     }
 
     /**
-     * 校验登录凭据，由 Sa-Token 签发登录令牌，并将角色保存到 Redis 账号会话。
+     * 校验登录凭据，由 Sa-Token 签发登录令牌，每个令牌绑定独立的登录版本。
      *
      * @param dto 登录请求参数，字段格式已由控制层的 @Valid 初步校验
      * @return 登录令牌、用户名、角色和过期时间戳
@@ -100,19 +103,17 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException(Kind.UNAUTHORIZED, "账号已禁用");
         }
 
-        UserRole role = UserRole.fromCode(user.getRoleCode());
-        if (role == null) {
-            log.error("账号角色无效");
-            throw new BusinessException(Kind.UNAUTHORIZED, "账号角色无效");
-        }
-
-        // 使用 Sa-Token 默认登录逻辑。随机令牌和账号会话由 Redis 插件维护。
-        StpUtil.login(user.getId());
-        StpUtil.getSession().set(AuthConstants.ROLE_SESSION_KEY, role.name());
+        // 登录响应中的角色和权限供页面初始化。后续请求由网关重新核对当前授权。
+        var roles = authUserMapper.roles(user.getId());
+        var permissions = authUserMapper.permissions(user.getId());
+        // 每次登录签发独立令牌，避免新登录覆盖旧令牌绑定的版本号。
+        StpUtil.login(user.getId(), new cn.dev33.satoken.stp.parameter.SaLoginParameter().setIsShare(false));
+        // 重置密码或启停账号会递增数据库版本，旧令牌即使尚未过期也无法再访问业务接口。
+        StpUtil.getTokenSession().set(AuthConstants.SESSION_VERSION, String.valueOf(user.getSessionVersion()));
         String token = StpUtil.getTokenValue();
         // 返回首次到期时间供旧客户端参考，续期后的有效性由服务器判断。
         long expiresAt = System.currentTimeMillis() + StpUtil.getTokenTimeout() * 1000L;
         log.info("用户 {} 登录成功", user.getId());
-        return new LoginVO(token, user.getUsername(), role.name(), expiresAt);
+        return new LoginVO(token, user.getUsername(), roles, permissions, expiresAt);
     }
 }

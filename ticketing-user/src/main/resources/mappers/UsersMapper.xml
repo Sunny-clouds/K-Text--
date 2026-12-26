@@ -1,82 +1,77 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.training.ticketing.user.mapper.UsersMapper">
-
-    <resultMap type="cn.training.ticketing.common.entity.Users" id="UsersMap">
-        <result property="id" column="id" jdbcType="VARCHAR"/>
-        <result property="username" column="username" jdbcType="VARCHAR"/>
-        <result property="passwordHash" column="password_hash" jdbcType="VARCHAR"/>
-        <result property="roleCode" column="role_code" jdbcType="VARCHAR"/>
-        <result property="enabled" column="enabled" jdbcType="INTEGER"/>
-        <result property="createdAt" column="created_at" jdbcType="TIMESTAMP"/>
-    </resultMap>
-
-    <!--查询单个-->
-    <select id="queryById" resultMap="UsersMap">
-        SELECT id, username, password_hash, role_code, enabled, created_at
-        FROM users
-        WHERE id = #{id}
+    <!-- 鉴权每次都要读取账号状态和两个版本号。显式指定别名，让 Java 字段与查询列对应。 -->
+    <select id="find" resultType="cn.training.ticketing.common.entity.Users">
+        SELECT id, username, enabled, session_version AS sessionVersion, auth_version AS authVersion
+        FROM users WHERE id=#{id}
     </select>
-
-    <!--新增所有列-->
-    <insert id="insert" keyProperty="id" useGeneratedKeys="true">
-        INSERT INTO users (username, password_hash, role_code, enabled, created_at)
-        VALUES (#{username}, #{passwordHash}, #{roleCode}, #{enabled}, #{createdAt})
+    <select id="accounts" resultType="cn.training.ticketing.common.entity.Users">
+        SELECT id, username, enabled FROM users WHERE username LIKE CONCAT('%',#{keyword},'%')
+        ORDER BY created_at DESC,id LIMIT #{offset},#{size}
+    </select>
+    <!-- 管理查询直接关联分配表，保留停用角色。下面的鉴权查询通过视图过滤停用项。 -->
+    <select id="assigned" resultType="string">
+        SELECT r.role_code FROM user_roles ur JOIN roles r ON ur.role_id=r.id
+        WHERE ur.user_id=#{id} ORDER BY r.role_code
+    </select>
+    <select id="roles" resultType="string">
+        SELECT role_code FROM effective_roles WHERE user_id=#{id} ORDER BY role_code
+    </select>
+    <select id="permissions" resultType="string">
+        SELECT permission_code FROM effective_permissions WHERE user_id=#{id} ORDER BY permission_code
+    </select>
+    <sql id="roleFields">SELECT id,role_code AS code,role_name AS name,description,CAST(enabled AS SIGNED) AS enabled FROM roles</sql>
+    <select id="allRoles" resultType="cn.training.ticketing.common.vo.RbacVO$Role">
+        <include refid="roleFields"/> ORDER BY id
+    </select>
+    <select id="role" resultType="cn.training.ticketing.common.vo.RbacVO$Role">
+        <include refid="roleFields"/> WHERE id=#{id}
+    </select>
+    <select id="catalog" resultType="cn.training.ticketing.common.vo.RbacVO$Permission">
+        SELECT id,permission_code AS code,permission_name AS name,module FROM permissions WHERE enabled=1 ORDER BY id
+    </select>
+    <!-- 角色编辑时只回显当前角色的直接授权，不能用用户的多角色权限并集代替。 -->
+    <select id="grants" resultType="long">
+        SELECT permission_id FROM role_permissions WHERE role_id=#{id} ORDER BY permission_id
+    </select>
+    <!-- 授权写操作先锁同一内置角色，防止并发修改绕过自我保护及授权范围检查。 -->
+    <select id="lockAdmin" resultType="long">SELECT id FROM roles WHERE role_code='ADMIN' FOR UPDATE</select>
+    <insert id="insert">
+        INSERT INTO users(id,username,password_hash) VALUES(#{id},#{username},#{passwordHash})
     </insert>
-
-    <insert id="insertBatch" keyProperty="id" useGeneratedKeys="true">
-        INSERT INTO users (username, password_hash, role_code, enabled, created_at)
-        VALUES
-        <foreach collection="entities" item="entity" separator=",">
-            (
-                #{entity.username}, #{entity.passwordHash}, #{entity.roleCode}, #{entity.enabled},
-                #{entity.createdAt}
-            )
-        </foreach>
-    </insert>
-
-    <insert id="insertOrUpdateBatch" keyProperty="id" useGeneratedKeys="true">
-        INSERT INTO users (username, password_hash, role_code, enabled, created_at)
-        VALUES
-        <foreach collection="entities" item="entity" separator=",">
-            (
-                #{entity.username}, #{entity.passwordHash}, #{entity.roleCode}, #{entity.enabled},
-                #{entity.createdAt}
-            )
-        </foreach>
-            ON duplicate KEY
-        UPDATE username = VALUES(username), password_hash = VALUES(password_hash),
-            role_code = VALUES(role_code), enabled = VALUES(enabled),
-            created_at = VALUES(created_at)
-    </insert>
-
-    <!--通过主键修改数据-->
-    <update id="update">
-        UPDATE users
-        <set>
-            <if test="username != null and username != ''">
-                username = #{username},
-            </if>
-            <if test="passwordHash != null and passwordHash != ''">
-                password_hash = #{passwordHash},
-            </if>
-            <if test="roleCode != null and roleCode != ''">
-                role_code = #{roleCode},
-            </if>
-            <if test="enabled != null">
-                enabled = #{enabled},
-            </if>
-            <if test="createdAt != null">
-                created_at = #{createdAt},
-            </if>
-        </set>
-        WHERE id = #{id}
+    <update id="rename">UPDATE users SET username=#{name} WHERE id=#{id}</update>
+    <!-- 仅状态真正切换时递增版本，重复设置同一状态不会使现有会话失效。 -->
+    <update id="enable">
+        UPDATE users SET enabled=#{enabled},session_version=session_version+1,auth_version=auth_version+1
+        WHERE id=#{id} AND enabled != #{enabled}
     </update>
-
-    <!--通过主键删除-->
-    <delete id="deleteById">
-        DELETE FROM users
-        WHERE id = #{id}
-    </delete>
-
+    <!-- 令牌版本和缓存版本一起更新，保证新登录读取的是重置后的版本。 -->
+    <update id="password">
+        UPDATE users SET password_hash=#{hash},session_version=session_version+1,auth_version=auth_version+1 WHERE id=#{id}
+    </update>
+    <delete id="clearRoles">DELETE FROM user_roles WHERE user_id=#{id}</delete>
+    <!-- 批量插入完整的用户角色关系。业务层在同一事务中先删除旧关联，并跳过空集合。 -->
+    <insert id="assign">
+        INSERT INTO user_roles(user_id,role_id) VALUES
+        <foreach collection="ids" item="rid" separator=",">(#{id},#{rid})</foreach>
+    </insert>
+    <update id="bumpUser">UPDATE users SET auth_version=auth_version+1 WHERE id=#{id}</update>
+    <insert id="createRole">
+        INSERT INTO roles(role_code,role_name,description,enabled) VALUES(#{code},#{name},#{description},#{enabled})
+    </insert>
+    <update id="updateRole">
+        UPDATE roles SET role_name=#{form.name},description=#{form.description},enabled=#{form.enabled} WHERE id=#{id}
+    </update>
+    <select id="countUsers" resultType="int">SELECT COUNT(*) FROM user_roles WHERE role_id=#{id}</select>
+    <delete id="deleteRole">DELETE FROM roles WHERE id=#{id}</delete>
+    <delete id="clearGrants">DELETE FROM role_permissions WHERE role_id=#{id}</delete>
+    <insert id="grant">
+        INSERT INTO role_permissions(role_id,permission_id) VALUES
+        <foreach collection="ids" item="pid" separator=",">(#{id},#{pid})</foreach>
+    </insert>
+    <!-- 按角色反查所有持有者，只有受影响账号需要重新加载授权快照。 -->
+    <update id="bumpRole">
+        UPDATE users u JOIN user_roles ur ON u.id=ur.user_id SET u.auth_version=u.auth_version+1 WHERE ur.role_id=#{id}
+    </update>
 </mapper>

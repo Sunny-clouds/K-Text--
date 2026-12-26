@@ -21,7 +21,9 @@ public class LoginVO {
     /** 数据库中保存的用户名。 */
     private String username;
     /** 服务端校验过的角色编码，供前端切换界面。 */
-    private String role;
+    private java.util.List<String> roles;
+    /** 有效角色的权限并集。 */
+    private java.util.List<String> permissions;
     /** 初始过期时间（毫秒），后续访问可续期，最终以服务端为准。 */
     private Long expiresAt;
 }

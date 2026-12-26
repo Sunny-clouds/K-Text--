@@ -5,10 +5,11 @@ spring:
   application:
     name: ticketing-auth
   config:
+    # 修改后重启对应服务。凭据、业务和中间件配置均由 Nacos 提供。
     import:
-      - "nacos:ticketing-common.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
-      - "nacos:ticketing-user.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
-      - "nacos:ticketing-sa-token.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=false"
+      - "nacos:ticketing-common.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
+      - "nacos:ticketing-user.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
+      - "nacos:ticketing-sa-token.yml?group=${NACOS_GROUP:TICKETING_DEV}&refreshEnabled=true"
   cloud:
     nacos:
       config:

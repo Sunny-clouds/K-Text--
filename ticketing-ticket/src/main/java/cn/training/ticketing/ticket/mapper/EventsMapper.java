@@ -14,6 +14,10 @@ public interface EventsMapper {
     Events queryById(String id);
     /** 在当前事务结束前持有活动行锁，票档修改也遵循这一锁顺序。 */
     Events lock(String id);
+    Events shared(String id);
+    int activeOrders(String id);
+    List<Events> stockEvents();
+    void bump(String id);
     int insert(Events event);
     int update(Events event);
     int deleteById(String id);

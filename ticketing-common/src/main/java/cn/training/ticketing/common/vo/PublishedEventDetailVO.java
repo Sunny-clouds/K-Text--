@@ -7,4 +7,4 @@ import java.util.List;
 public record PublishedEventDetailVO(String id, String name, String status, LocalDateTime endedAt,
                                      LocalDateTime saleStart, LocalDateTime saleEnd,
                                      LocalDateTime checkinStart, LocalDateTime checkinEnd,
-                                     List<PublishedTierVO> tiers) {}
+                                     Integer maxPerOrder, Integer maxPerUser, List<PublishedTierVO> tiers) {}

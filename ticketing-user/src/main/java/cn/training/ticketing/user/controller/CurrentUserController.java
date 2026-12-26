@@ -1,31 +1,34 @@
 package cn.training.ticketing.user.controller;
 
+import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.training.ticketing.common.Result.Result;
 import cn.training.ticketing.common.constant.AuthConstants;
-import cn.training.ticketing.common.entity.Users;
+import cn.training.ticketing.common.security.AccessSnapshot;
+import cn.training.ticketing.common.security.CurrentUser;
+import cn.training.ticketing.common.security.InternalTrust;
+import cn.training.ticketing.common.vo.RbacVO.Profile;
 import cn.training.ticketing.user.service.UsersService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
-/** 仅暴露当前用户资料，不将原有 users 管理接口映射到网关。 */
+/** 分别提供浏览器个人资料和网关内部鉴权，两条路径的身份来源和响应字段不同。 */
 @RestController
 @RequiredArgsConstructor
 public class CurrentUserController {
-    private final UsersService usersService;
+    private final UsersService service;
+    private final CurrentUser current;
+    private final InternalTrust trust;
 
-    /** 只向前端返回展示需要的字段，避免序列化密码哈希。 */
-    public record UserVO(String id, String username, String role) {}
-
-    /** 通过网关重写的用户 ID 查询数据库，忽略客户端提供的查询参数。 */
+    /** 从可信请求头取得本人 ID，客户端不能指定要查看的用户。 */
+    @SaCheckLogin
     @GetMapping("/api/user/me")
-    public ResponseEntity<Result<UserVO>> me(@RequestHeader(AuthConstants.USER_ID_HEADER) String id) {
-        Users user = usersService.queryById(id);
-        if (user == null || !Integer.valueOf(1).equals(user.getEnabled())) {
-            return ResponseEntity.status(401).body(Result.error("账号不存在或已禁用"));
-        }
-        return ResponseEntity.ok(Result.success(new UserVO(id, user.getUsername(), user.getRoleCode())));
+    public Result<Profile> me() { return Result.success(service.profile(current.id())); }
+
+    /** 网关使用独立的内网认证，禁用账号返回空响应。 */
+    @GetMapping("/internal/rbac/{id}")
+    public AccessSnapshot access(@RequestHeader(AuthConstants.INTERNAL) String token, @PathVariable String id) {
+        // 内部调用先验证服务间凭据，再使用路径中的用户 ID。
+        trust.verify(token);
+        return service.access(id);
     }
 }

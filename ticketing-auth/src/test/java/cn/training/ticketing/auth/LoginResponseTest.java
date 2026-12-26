@@ -33,13 +33,14 @@ class LoginResponseTest {
             {"username":"demo","password":"example"}
             """;
 
+    /** 逐个验证内置角色的登录响应，确保返回角色数组并且不包含密码哈希。 */
     @ParameterizedTest
     @EnumSource(UserRole.class)
     void returnsOnlyH5SessionFieldsInsideData(UserRole role) throws Exception {
         var user = new cn.training.ticketing.common.entity.Users();
         user.setId("1");
         user.setUsername("demo");
-        user.setRoleCode(role.name());
+        when(mapper.roles("1")).thenReturn(java.util.List.of(role.name()));
         user.setPasswordHash("hash");
         user.setEnabled(1);
         when(mapper.queryByUsername("demo")).thenReturn(user);
@@ -53,17 +54,17 @@ class LoginResponseTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.token").doesNotExist())
                     .andExpect(jsonPath("$.data.username").value("demo"))
-                    .andExpect(jsonPath("$.data.role").value(role.name()))
+                    .andExpect(jsonPath("$.data.roles[0]").value(role.name()))
                     .andExpect(jsonPath("$.data.expiresAt").value(greaterThan(now + 7199000L)))
                     .andExpect(jsonPath("$.code").value(1))
                     .andExpect(jsonPath("$.data.token").isNotEmpty())
-                    .andExpect(jsonPath("$.data.length()").value(4))
+                    .andExpect(jsonPath("$.data.length()").value(5))
                     .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
                     .andReturn().getResponse();
             String token = new ObjectMapper().readTree(response.getContentAsByteArray()).at("/data/token").asText();
-            // 令牌能反查登录 ID，角色保存在账号会话中。
+            // 令牌能反查登录 ID，登录版本保存在令牌会话中。
             org.junit.jupiter.api.Assertions.assertEquals("1", StpUtil.getLoginIdByToken(token));
-            org.junit.jupiter.api.Assertions.assertEquals(role.name(), StpUtil.getSession().get(AuthConstants.ROLE_SESSION_KEY));
+            org.junit.jupiter.api.Assertions.assertEquals("0", StpUtil.getTokenSession().get(AuthConstants.SESSION_VERSION));
             StpUtil.logout();
         } finally {
             SaTokenContextMockUtil.clearContext();

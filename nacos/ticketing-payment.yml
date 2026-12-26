@@ -1,3 +1,46 @@
+# 支付库，连接池和数据库密码继承公共配置。
 spring:
   datasource:
     url: "jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/ticketing_payment?characterEncoding=UTF-8&connectionTimeZone=Asia/Shanghai&sslMode=${MYSQL_SSL_MODE:PREFERRED}&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL:false}"
+  task:
+    scheduling:
+      pool:
+        # 查单和消息投递使用不同线程。
+        size: 2
+
+ticketing:
+  payment:
+    # 内网穿透启用后填写完整 HTTPS 通知地址，目前仅主动查单。
+    notify-url: ""
+    # 与用户下单页面保持同源，以便复用浏览器会话。
+    return-url: "http://localhost:18084/payment-result.html"
+    # 一次性跳转凭证有效期（秒），不延长订单付款期限。
+    checkout-ttl-seconds: 60
+    # 支付宝 SDK 连接和读取超时（毫秒）。
+    connect-timeout-ms: 3000
+    read-timeout-ms: 5000
+    query:
+      # 主动查单扫描间隔（毫秒）和单次扫描条数。
+      scan-ms: 2000
+      batch-size: 20
+      # 查单初始间隔、每次递增时间、上限及关单期间查单间隔（秒）。
+      initial-seconds: 5
+      step-seconds: 3
+      max-interval-seconds: 60
+      closing-seconds: 5
+    close:
+      # 表单过期后的宽限期、再次确认查无交易的最短间隔（秒）。
+      grace-seconds: 90
+      confirm-interval-seconds: 5
+    outbox:
+      # 支付消息扫描间隔（毫秒）、每批条数、重试间隔上限（秒）。
+      scan-ms: 600
+      batch-size: 50
+      max-retry-seconds: 60
+
+# 避免在 SDK 日志中打印签名请求和交易信息。
+logging:
+  level:
+    sdk: "OFF"
+    com.alipay: "OFF"
+    alipay: "OFF"

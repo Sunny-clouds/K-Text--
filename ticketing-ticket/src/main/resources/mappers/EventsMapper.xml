@@ -25,12 +25,26 @@
     <select id="lock" resultType="cn.training.ticketing.common.entity.Events">
         SELECT * FROM events WHERE id = #{id} FOR UPDATE
     </select>
+    <!-- 多个购票事务可以并行持有共享锁，活动下架和结束等待它们提交。 -->
+    <select id="shared" resultType="cn.training.ticketing.common.entity.Events">
+        SELECT * FROM events WHERE id=#{id} FOR SHARE
+    </select>
+    <select id="activeOrders" resultType="int">
+        SELECT COUNT(*) FROM orders WHERE event_id=#{id} AND status NOT IN ('CANCELLED','CLOSED')
+    </select>
+    <select id="stockEvents" resultType="cn.training.ticketing.common.entity.Events">
+        SELECT * FROM events WHERE stock_version>0 OR status='PUBLISHED'
+    </select>
+    <update id="bump">UPDATE events SET stock_version=stock_version+1 WHERE id=#{id}</update>
     <insert id="insert">
-        INSERT INTO events (id, organizer_id, name, status, sale_start, sale_end, checkin_start, checkin_end)
-        VALUES (#{id}, #{organizerId}, #{name}, 'DRAFT', #{saleStart}, #{saleEnd}, #{checkinStart}, #{checkinEnd})
+        <!-- 新建和编辑使用相同限购字段，避免自定义上限被数据库默认值覆盖。 -->
+        INSERT INTO events (id, organizer_id, name, status, sale_start, sale_end, checkin_start, checkin_end,
+                            max_per_order, max_per_user)
+        VALUES (#{id}, #{organizerId}, #{name}, 'DRAFT', #{saleStart}, #{saleEnd}, #{checkinStart}, #{checkinEnd},
+                #{maxPerOrder}, #{maxPerUser})
     </insert>
     <update id="update">
-        UPDATE events SET name=#{name}, status=#{status}, reviewer_id=#{reviewerId},
+        UPDATE events SET stock_version=#{stockVersion},max_per_order=#{maxPerOrder},max_per_user=#{maxPerUser}, name=#{name}, status=#{status}, reviewer_id=#{reviewerId},
           sale_start=#{saleStart}, sale_end=#{saleEnd}, checkin_start=#{checkinStart},
           checkin_end=#{checkinEnd}, gate_open=#{gateOpen}, ended_at=#{endedAt}
         WHERE id=#{id}

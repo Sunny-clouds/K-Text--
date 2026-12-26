@@ -1,9 +1,10 @@
 package cn.training.ticketing.ticket.service.impl;
 
 import cn.training.ticketing.common.utils.TierConverter;
+import cn.training.ticketing.common.message.StockChanged;
+import org.springframework.context.ApplicationEventPublisher;
 import cn.training.ticketing.common.dto.EventsDto;
 import cn.training.ticketing.common.entity.Events;
-import cn.training.ticketing.common.enums.UserRole;
 import cn.training.ticketing.common.vo.EventDetailVO;
 import cn.training.ticketing.common.cache.CatalogCache;
 import cn.training.ticketing.common.enums.EventAction;
@@ -33,15 +34,15 @@ public class EventsServiceImpl implements EventsService {
     private final TiersMapper tiers;
     private final CurrentUser currentUser;
     private final CatalogCache cache;
+    private final ApplicationEventPublisher publisher;
 
     @Override
     public List<Events> mine(int page, int size) {
-        return page(currentUser.require(UserRole.ORGANIZER), page, size);
+        return page(currentUser.id(), page, size);
     }
 
     @Override
     public List<Events> reviewQueue(int page, int size) {
-        currentUser.require(UserRole.REVIEWER);
         return page(null, page, size);
     }
 
@@ -59,7 +60,8 @@ public class EventsServiceImpl implements EventsService {
 
     @Override
     public Events owned(String id, boolean lock) {
-        String owner = currentUser.require(UserRole.ORGANIZER);
+        // 操作权限由控制器注解判断。此处单独判断活动归属，防止跨主办方访问。
+        String owner = currentUser.id();
         Events event = find(id, lock);
         if (!owner.equals(event.getOrganizerId()))
             throw new BusinessException(FORBIDDEN, "无权管理其他主办方的活动");
@@ -75,7 +77,6 @@ public class EventsServiceImpl implements EventsService {
     @Override
     @Transactional(readOnly = true)
     public EventDetailVO reviewDetail(String id) {
-        currentUser.require(UserRole.REVIEWER);
         Events event = find(id, false);
         pending(event);
         return new EventDetailVO(event, tiers.list(id));
@@ -84,15 +85,23 @@ public class EventsServiceImpl implements EventsService {
     /** 只复制允许主办方编辑的字段，审核状态由 transition 维护。 */
     private void apply(Events event, EventsDto dto) {
         checkName(dto.name(), 120);
-        BeanUtils.copyProperties(dto, event, "tiers");
+        // 票档单独保存。限购字段有值时才覆盖，避免旧客户端未传字段导致默认值被清空。
+        BeanUtils.copyProperties(dto, event, "tiers", "maxPerOrder", "maxPerUser");
+        if (dto.maxPerOrder() != null) event.setMaxPerOrder(dto.maxPerOrder());
+        if (dto.maxPerUser() != null) event.setMaxPerUser(dto.maxPerUser());
+        if (event.getMaxPerOrder() == null) event.setMaxPerOrder(6);
+        if (event.getMaxPerUser() == null) event.setMaxPerUser(10);
+        valid(event.getMaxPerOrder() > 0 && event.getMaxPerOrder() <= event.getMaxPerUser()
+                && event.getMaxPerUser() <= 10000, "限购数量应满足 1 ≤ 单笔 ≤ 每人 ≤ 10000");
         checkSchedule(event);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Events create(EventsDto dto) {
+        // 新建活动和首批票档共用事务，主办方 ID 从当前身份取得。
         Events event = new Events();
-        event.setOrganizerId(currentUser.require(UserRole.ORGANIZER));
+        event.setOrganizerId(currentUser.id());
         event.setId(UUID.randomUUID().toString());
         apply(event, dto);
         valid(dto.tiers() != null && !dto.tiers().isEmpty(), "请至少添加一个票档");
@@ -112,6 +121,7 @@ public class EventsServiceImpl implements EventsService {
     public Events update(String id, EventsDto dto) {
         Events event = owned(id, true);
         draft(event);
+        // 编辑活动只更新基本资料，避免用活动编辑权限绕过独立的票档权限。
         valid(dto.tiers() == null, "请通过票档管理接口修改票档");
         apply(event, dto);
         events.update(event);
@@ -122,6 +132,7 @@ public class EventsServiceImpl implements EventsService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(String id) {
         draft(owned(id, true));
+        // 先确认所有票档都没有锁定或售出的票，再依次删除票档和活动。
         tiers.list(id).forEach(EventRules::unused);
         tiers.deleteByEvent(id);
         events.deleteById(id);
@@ -137,10 +148,12 @@ public class EventsServiceImpl implements EventsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Events transition(String id, EventAction action) {
+        // 区分审核员和主办方的操作。拥有两种权限的账号仍受下方禁止自审的约束。
         boolean review = action == EventAction.APPROVE || action == EventAction.REJECT;
-        String reviewer = review ? currentUser.require(UserRole.REVIEWER) : null;
+        String reviewer = review ? currentUser.id() : null;
         Events event = review ? find(id, true) : owned(id, true);
         switch (action) {
+            // 重新提交时清除上一次审核记录，避免把旧审核结果带入新一轮审核。
             case SUBMIT -> {
                 draft(event);
                 ready(event);
@@ -171,17 +184,24 @@ public class EventsServiceImpl implements EventsService {
                 event.setEndedAt(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
                 event.setStatus("ENDED");
             }
+            // 下架后允许修改并重新送审。结束活动则保留历史状态，不能再回到草稿。
             case UNPUBLISH -> {
+                allowed(events.activeOrders(id) == 0, "存在有效订单，无法下架");
                 allowed("PUBLISHED".equals(event.getStatus()), "只能下架已发布的活动");
                 event.setStatus("DRAFT");
                 event.setReviewerId(null);
                 event.setGateOpen(0);
             }
         }
+        // 变更可售状态时淘汰之前发出的排队资格，提交后立即同步，后台任务负责补偿。
+        if (action == EventAction.PUBLISH || action == EventAction.END || action == EventAction.UNPUBLISH)
+            event.setStockVersion(event.getStockVersion() + 1);
         events.update(event);
         // 结束后活动仍然公开，提交后刷新列表和详情中的状态及可售量。
         if (action == EventAction.PUBLISH || action == EventAction.UNPUBLISH || action == EventAction.END) {
             cache.invalidateAfterCommit();
+            // 监听器在业务事务提交后再读取活动，避免把已回滚的状态写入 Redis。
+            publisher.publishEvent(new StockChanged(id));
         }
         return events.queryById(id);
     }

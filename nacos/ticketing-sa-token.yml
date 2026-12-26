@@ -1,3 +1,4 @@
+# Auth 签发、Gateway 校验令牌，登录有效期和续期阈值均为秒。
 # Auth 和 Gateway 共享 Redis 登录状态，使用相同的令牌名称。
 sa-token:
   token-name: satoken
@@ -9,3 +10,8 @@ sa-token:
   is-read-header: true
   is-read-body: false
   is-read-cookie: false
+
+ticketing:
+  auth:
+    # 剩余有效期不足半小时才续期，必须小于 sa-token.timeout。
+    renew-threshold-seconds: 1800

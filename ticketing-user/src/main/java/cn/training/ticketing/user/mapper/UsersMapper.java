@@ -1,67 +1,45 @@
 package cn.training.ticketing.user.mapper;
 
 import cn.training.ticketing.common.entity.Users;
-import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Param;
-
+import cn.training.ticketing.common.dto.RbacDTO.RoleForm;
+import cn.training.ticketing.common.vo.RbacVO.*;
+import org.apache.ibatis.annotations.*;
 import java.util.List;
+import java.util.Set;
 
-/**
- * 用户账号表：保存购票人、主办方、审核员和检票员的登录身份(Users)表数据库访问层
- *
- * @author makejava
- * @since 2026-12-23 16:03:14
- */
+/** 读账号时只选鉴权和展示字段，密码哈希仅允许写入。 */
 @Mapper
 public interface UsersMapper {
-
-    /**
-     * 通过ID查询单条数据
-     *
-     * @param id 主键
-     * @return 实例对象
-     */
-    Users queryById(String id);
-
-    /**
-     * 新增数据
-     *
-     * @param users 实例对象
-     * @return 影响行数
-     */
-    int insert(Users users);
-
-    /**
-     * 批量新增数据（MyBatis原生foreach方法）
-     *
-     * @param entities List<Users> 实例对象列表
-     * @return 影响行数
-     */
-    int insertBatch(@Param("entities") List<Users> entities);
-
-    /**
-     * 批量新增或按主键更新数据（MyBatis原生foreach方法）
-     *
-     * @param entities List<Users> 实例对象列表
-     * @return 影响行数
-     * @throws org.springframework.jdbc.BadSqlGrammarException 入参是空List的时候会抛SQL语句错误的异常，请自行校验入参
-     */
-    int insertOrUpdateBatch(@Param("entities") List<Users> entities);
-
-    /**
-     * 修改数据
-     *
-     * @param users 实例对象
-     * @return 影响行数
-     */
-    int update(Users users);
-
-    /**
-     * 通过主键删除数据
-     *
-     * @param id 主键
-     * @return 影响行数
-     */
-    int deleteById(String id);
-
+    Users find(String id);
+    List<Users> accounts(@Param("offset") int offset, @Param("size") int size, @Param("keyword") String keyword);
+    /** 管理页面使用完整的分配记录，包含停用角色。 */
+    List<String> assigned(String id);
+    /** 鉴权只使用启用的角色。 */
+    List<String> roles(String id);
+    /** 多个角色授予同一权限时只返回一次。 */
+    List<String> permissions(String id);
+    List<Role> allRoles();
+    Role role(long id);
+    List<Permission> catalog();
+    List<Long> grants(long id);
+    /** 锁住固定的管理员角色行，调用方必须处于写事务中。 */
+    long lockAdmin();
+    void insert(Users user);
+    void rename(@Param("id") String id, @Param("name") String name);
+    void enable(@Param("id") String id, @Param("enabled") boolean enabled);
+    void password(@Param("id") String id, @Param("hash") String hash);
+    /** 与 assign 和 bumpUser 在同一事务中执行。 */
+    void clearRoles(String id);
+    void assign(@Param("id") String id, @Param("ids") Set<Long> ids);
+    /** 修改单个用户的角色后递增该用户的授权版本。 */
+    void bumpUser(String id);
+    void createRole(RoleForm role);
+    void updateRole(@Param("id") long id, @Param("form") RoleForm form);
+    int countUsers(long id);
+    void deleteRole(long id);
+    /** 清空该角色的权限关联，保留权限目录及其他角色的授权。 */
+    void clearGrants(long id);
+    void grant(@Param("id") long id, @Param("ids") Set<Long> ids);
+    /** 角色状态或权限变更时，批量递增所有持有者的授权版本。 */
+    void bumpRole(long id);
 }

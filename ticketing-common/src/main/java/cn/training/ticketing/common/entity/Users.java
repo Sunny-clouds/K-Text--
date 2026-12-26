@@ -30,10 +30,10 @@ public class Users implements Serializable {
      * 登录密码哈希值，例如BCrypt，不保存明文密码
      */
     private String passwordHash;
-    /**
-     * 用户角色：BUYER买家、ORGANIZER主办方、REVIEWER审核员、GATE检票员
-     */
-    private String roleCode;
+    /** 禁用账号或重置密码后，之前签发的所有令牌永久失效。 */
+    private long sessionVersion;
+    /** 角色或授权变化后切换 Redis 缓存版本。 */
+    private long authVersion;
     /**
      * 账号是否启用：1启用，0停用
      */
@@ -44,4 +44,3 @@ public class Users implements Serializable {
     private LocalDateTime createdAt;
 
 }
-

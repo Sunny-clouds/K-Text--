@@ -1,11 +1,12 @@
 package cn.training.ticketing.common.enums;
 
-/** 枚举名就是数据库、接口和 Sa-Token 会话中的角色编码。 */
+/** 系统内置角色。自定义角色直接使用数据库编码。 */
 public enum UserRole {
     BUYER("买家"),
     ORGANIZER("主办方"),
     REVIEWER("审核员"),
-    GATE("检票员");
+    GATE("检票员"),
+    ADMIN("系统管理员");
 
     private final String description;
 

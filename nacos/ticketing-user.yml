@@ -1,3 +1,4 @@
+# 认证和用户服务共用用户库，账号与连接池继承公共配置。
 spring:
   datasource:
     url: "jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/ticketing_user?characterEncoding=UTF-8&connectionTimeZone=Asia/Shanghai&sslMode=${MYSQL_SSL_MODE:PREFERRED}&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL:false}"
